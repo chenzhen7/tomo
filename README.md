@@ -4,90 +4,86 @@
 
 <h1 align="center">tomo</h1>
 
-<p align="center">A desktop companion for AI coding agents.</p>
+<p align="center">给 AI Coding Agent 当桌面搭子的应用。</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4" alt="Platform: Windows 10/11 x64">
-  <img src="https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%20%2F%20Intel%29-555555" alt="Platform: macOS (Apple Silicon / Intel)">
+  <img src="https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%20%2F%20Intel%29-555555" alt="支持平台：macOS（Apple Silicon / Intel）">
 </p>
 
 <p align="center">
-  <a href="README.zh-CN.md">中文</a>
+  <a href="README.en.md">English</a>
 </p>
 
 ---
 
-tomo watches your AI coding agent and turns its work into something you can see and hear: a desktop pet that reacts when a task starts, a tool call fails, or a turn completes, and a character you can talk to.
+tomo 看着你的 AI Coding Agent 干活，把它的工作变成看得见、听得见的东西：一个会在任务开始、工具失败、回合结束时做出反应的桌面宠物，以及一个可以陪你聊天的角色。
 
-It plugs into agents through their native hook systems and receives events over a local HTTP server. Everything — conversations, memory, settings, API keys — stays on your machine.
+它通过各 Agent 原生的 hook 机制接入，事件走本机 HTTP 服务。聊天记录、记忆、设置、API Key 全部留在你自己的电脑上。
 
-## Features
+## 功能
 
-- **Works with many agents.** Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, opencode, Kimi Code, Qwen Code, Windsurf, TRAE, and more. Hooks are installed and removed automatically when you activate or deactivate a character.
-- **Desktop pet.** A transparent, always-on-top window driven by a nine-state animation state machine. It reacts to events, clicks, and idleness.
-- **Voice lines.** Bind an audio clip to each abstract event (task started, task completed, tool failed, permission requested, …), per character.
-- **Character chat.** Give a character its own persona, chat in multiple sessions, and let it remember what matters. Supports OpenAI-compatible, Anthropic, Responses, and Ollama providers.
-- **TTS.** Optional voice replies, with per-character voice configuration.
-- **Affinity.** A per-character relationship level that grows with use and feeds back into the character's prompt.
-- **Character packages.** Import and export characters as `.zip` files; the format is a superset of [PetDex](docs/contracts/PetDex宠物包格式.md) and works with any agent.
-- **Local-first.** SQLite storage, no account, no telemetry.
+- **支持多家 Agent**：Claude Code、Codex、Cursor、Gemini CLI、GitHub Copilot、opencode、Kimi Code、Qwen Code、Windsurf、TRAE 等。激活/停用角色时自动安装和剥离 hook。
+- **桌面宠物**：透明置顶窗口，九态动画状态机，响应事件、点击与空闲。
+- **事件语音**：按角色给每个抽象事件（任务开始、任务完成、工具失败、请求权限……）绑定音频。
+- **角色聊天**：角色自带人格，支持多会话与长期记忆；可接 OpenAI 兼容、Anthropic、Responses、Ollama 等 Provider。
+- **语音合成（TTS）**：可选语音回复，按角色配置音色。
+- **亲密度**：每个角色独立的关系等级，随使用增长，并反馈进角色 Prompt。
+- **角色包**：角色以 `.zip` 导入导出，格式兼容 [PetDex](docs/contracts/PetDex宠物包格式.md)，与具体 Agent 无关。
+- **本地优先**：SQLite 存储，无需账号，无遥测。
 
-## Screenshots
+## 截图
 
-| Management | Chat | Desktop pet |
+| 管理界面 | 聊天 | 桌面宠物 |
 | --- | --- | --- |
-| ![Management](docs/images/management.png) | ![Chat](docs/images/chat.png) | ![Desktop pet](docs/images/pet.png) |
+| ![管理界面](docs/images/management.png) | ![聊天](docs/images/chat.png) | ![桌面宠物](docs/images/pet.png) |
 
-![Demo](docs/images/demo.gif)
+![演示](docs/images/demo.gif)
 
-## Download
+## 下载
 
-- Official site: <https://tomo.vocallabs.cn>
-- GitHub Releases: [latest release](../../releases/latest) (installer is also attached there)
+- 官网：<https://tomo.vocallabs.cn>
+- GitHub Releases：[最新版本](../../releases/latest)（安装包也会附在这里）
 
-Supported platforms are **Windows 10/11 x64** and **macOS (Apple Silicon and Intel)**.
+支持 **Windows 10/11 x64** 和 **macOS（Apple Silicon / Intel）**。
 
-- **Windows.** The unsigned installer may trigger a SmartScreen warning. Choose **More info → Run anyway** if you trust the source. `electron-updater` verifies update packages with SHA-512.
-- **macOS.** Download the `arm64` DMG for Apple Silicon or the `x64` DMG for Intel, open it, and drag `tomo.app` into **Applications**. The app uses an ad-hoc signature. If Gatekeeper blocks the first launch and you trust the source, right-click the app and choose **Open**, or go to **System Settings → Privacy & Security → Open Anyway**. If needed, run `xattr -dr com.apple.quarantine /Applications/tomo.app` in Terminal. Automatic updates are disabled on macOS. Download and install new versions manually. [Update mechanism](docs/更新机制.md#已知限制)
+- **Windows** 安装包未签名，首次运行可能触发 SmartScreen 警告。信任来源时点「更多信息 → 仍要运行」。`electron-updater` 对更新包做 SHA-512 完整性校验。
+- **macOS** 用户按芯片选 dmg（Apple Silicon 选 `arm64`，Intel 选 `x64`），打开后将 `tomo.app` 拖入「应用程序」（Applications）。应用使用 ad-hoc 签名。首次打开被 Gatekeeper 拦截且信任来源时，右键选「打开」，或到「系统设置 → 隐私与安全性 → 仍要打开」。必要时在终端执行 `xattr -dr com.apple.quarantine /Applications/tomo.app`。macOS 不启用自动更新，新版本需手动下载安装。[更新机制](docs/更新机制.md#已知限制)
 
-## Build from source
+## 从源码构建
 
-Use **Node.js ≥ 22.12** and npm. Build the NSIS installer on Windows and the DMGs on macOS. [Packaging configuration](electron-builder.yml)
+需要 **Node.js ≥ 22.12** 和 npm。在对应平台打包，Windows 生成 NSIS 安装包，macOS 生成 dmg。[打包配置](electron-builder.yml)
 
 ```bash
 npm ci
 
-# Development: Vite + Electron main process watch mode
+# 开发：Vite + 主进程 watch
 npm run dev:desktop
 
-# Type check, tests, lint
+# 类型检查、测试、Lint
 npm run typecheck
 npm test
 npm run lint
 
-# Production build and platform installer (output in release/)
+# 生产构建与平台安装包（产物在 release/）
 npm run dist
 ```
 
-The packaged app is written to `release/`.
+## 配置
 
-## Configuration
+### 模型与服务 Key
 
-### Model and service keys
+模型 Provider 与 TTS 的 API Key 在应用设置里填写，保存在本机用户数据目录的 SQLite 中。不会写进仓库，也不会发往你配置的服务商之外的任何地方。
 
-API keys for model providers and TTS are entered in the app settings and stored in the local SQLite database under your user data directory. They are never written to the repository and never leave the machine except in requests to the provider you configured.
+### 构建期变量
 
-### Build-time variables
-
-Two values can be set at build time:
-
-| Variable | Default | Purpose |
+| 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `MARKET_BASE_URL` | `https://tomo.vocallabs.cn` | Base URL of the character market API |
-| `UPDATE_BASE_URL` | *(empty)* | Base URL of the Windows `electron-updater` generic feed. Empty disables update checks |
+| `MARKET_BASE_URL` | `https://tomo.vocallabs.cn` | 角色市场 API 的基础地址 |
+| `UPDATE_BASE_URL` | *（空）* | Windows 的 `electron-updater` generic 更新源地址，留空关闭更新检查 |
 
-Windows build with a custom update feed (Bash):
+在 Windows 上配置自定义更新源（Bash）：
 
 ```bash
 MARKET_BASE_URL=https://example.com \
@@ -95,7 +91,7 @@ UPDATE_BASE_URL=https://example.com/updates/ \
 npm run dist -- --config.publish.provider=generic --config.publish.url=https://example.com/updates/
 ```
 
-On Windows PowerShell, set the variables first:
+Windows PowerShell 先设置环境变量：
 
 ```powershell
 $env:MARKET_BASE_URL="https://example.com"
@@ -103,42 +99,42 @@ $env:UPDATE_BASE_URL="https://example.com/updates/"
 npm run dist -- --config.publish.provider=generic --config.publish.url=https://example.com/updates/
 ```
 
-`UPDATE_BASE_URL` only controls the in-app gate and version check; `--config.publish.*` makes electron-builder write `app-update.yml` into the package. Set both or neither.
+`UPDATE_BASE_URL` 只控制应用内的版本闸门与检查；`--config.publish.*` 让 electron-builder 把 `app-update.yml` 写进安装包。两者要么都配，要么都不配。
 
-> Always use the long form `--config.x=y`: PowerShell splits `-c.x=y` into `-c` + `.x=y`.
+> 配置项一律用长写 `--config.x=y`：PowerShell 会把 `-c.x=y` 拆成 `-c` + `.x=y` 两个参数。
 
-### Forking
+### Fork 分发
 
-If you distribute your own build:
+如果要对外分发自己构建的版本：
 
-- change `appId` so it does not collide with the official install: `npm run dist -- --config.appId=com.example.tomo`
-- rename the app and replace the icon — see [TRADEMARK.md](TRADEMARK.md)
-- either configure your own `UPDATE_BASE_URL` or leave it empty
+- 换 `appId`，避免与官方安装冲突：`npm run dist -- --config.appId=com.example.tomo`
+- 改名并替换图标，见 [TRADEMARK.md](TRADEMARK.md)
+- 配置自己的 `UPDATE_BASE_URL`，或者留空关闭更新
 
-A fork that keeps the official `appId` and a configured official update feed may be silently replaced by official updates.
+保留官方 `appId` 又配置官方更新源的 fork 包，可能被官方更新静默覆盖。
 
-## Data and privacy
+## 数据与隐私
 
-- The database lives in `%APPDATA%/tomo/` on Windows or `~/Library/Application Support/tomo/` on macOS (SQLite via `better-sqlite3`), outside the install directory. Updates do not touch it.
-- API keys are stored locally and used only for the providers you configure.
-- No analytics, no telemetry, no account.
-- The only network requests are: the model/TTS providers you configure, the character market (read-only, if enabled), and the update feed (if configured).
-- Character imports are ZIP archives validated before extraction.
+- 数据库位于 Windows 的 `%APPDATA%/tomo/` 或 macOS 的 `~/Library/Application Support/tomo/`（SQLite + `better-sqlite3`），在安装目录之外；更新不会动它。
+- API Key 只存在本机，只用于你配置的服务商。
+- 无统计、无遥测、无账号。
+- 出网请求只有三类：你配置的模型/TTS 服务商、角色市场（只读，可选）、更新源（配置时）。
+- 角色包导入会先校验再解压。
 
-## The market
+## 角色市场
 
-The in-app character library talks to an official read-only HTTP API. A build made from this repository defaults to the official endpoint; if it is unavailable, set `MARKET_BASE_URL` to your own compatible service or use local character packages. Import/export and the bundled skills do not depend on the market.
+应用内的角色库连接官方只读 HTTP API。用本仓库构建的版本默认连官方地址；如果官方服务不可用，可以用 `MARKET_BASE_URL` 指向你自己的兼容服务，或直接使用本地角色包。导入导出与随包 skill 都不依赖市场。
 
-## Contributing
+## 参与
 
-Pull requests are **not** accepted and are closed automatically. Bug reports, questions, and feature discussions are welcome in the issue tracker.
+**不接受 Pull Request**，PR 会被自动关闭。欢迎在 Issues 里报告 Bug、提问和讨论功能。
 
-Security issues: please use GitHub's private vulnerability reporting — see [SECURITY.md](SECURITY.md).
+安全问题请走 GitHub 私密漏洞报告，见 [SECURITY.md](SECURITY.md)。
 
-## License
+## 许可证
 
-Code is licensed under the [MIT License](LICENSE).
+代码使用 [MIT License](LICENSE)。
 
-The **tomo** name, logo, and app icon are not covered by the MIT License; forks distributed publicly must be renamed and re-branded. See [TRADEMARK.md](TRADEMARK.md).
+**tomo 名称、logo 与应用图标不在 MIT 授权范围内**；公开分发的 fork 必须改名换图标，见 [TRADEMARK.md](TRADEMARK.md)。
 
-Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The bundled `skills/tomo-hatch-pet` component is licensed under Apache-2.0; see its own `LICENSE.txt` and `NOTICE`.
+第三方组件及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。随包的 `skills/tomo-hatch-pet` 使用 Apache-2.0，另有 `LICENSE.txt` 与 `NOTICE`。
