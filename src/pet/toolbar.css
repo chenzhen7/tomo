@@ -1,0 +1,148 @@
+#pet-toolbar {
+  position: absolute;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid #e8e3e9;
+  border-radius: 20px;
+  background: #fff;
+  color: #322a35;
+  box-shadow: 0 2px 5px #30203924;
+  font:
+    11px/1.4 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  /* 独立位移保留各方位用于居中的 transform；隐藏状态向宠物靠近。 */
+  translate: var(--pet-toolbar-hidden-offset, 0 -8px);
+  transition:
+    opacity 140ms cubic-bezier(0.4, 0, 1, 1),
+    translate 140ms cubic-bezier(0.4, 0, 1, 1),
+    visibility 0s linear 140ms;
+}
+
+#pet-toolbar.visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  translate: 0 0;
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    translate 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s;
+}
+
+/* 底部操作栏站在本体下方的预留带里（高度见 PET_TOOLBAR_LANE_HEIGHT），不碰头顶的气泡带 */
+#pet-toolbar[data-position="bottom"] {
+  left: calc(var(--pet-body-x) + var(--pet-body-width) / 2);
+  bottom: 0;
+  flex-direction: row;
+  transform: translateX(-50%);
+}
+
+#pet-toolbar[data-position="left"],
+#pet-toolbar[data-position="right"] {
+  /* 小尺寸本体容不下整列按钮时向底部留白延伸，避免侵入头顶气泡。 */
+  top: max(
+    var(--pet-body-y),
+    calc(var(--pet-body-y) + (var(--pet-body-height) - var(--pet-toolbar-height)) / 2)
+  );
+}
+
+#pet-toolbar[data-position="left"] {
+  --pet-toolbar-hidden-offset: 8px 0;
+  right: calc(100% - var(--pet-body-x));
+}
+#pet-toolbar[data-position="right"] {
+  --pet-toolbar-hidden-offset: -8px 0;
+  left: calc(var(--pet-body-x) + var(--pet-body-width));
+}
+
+#pet-toolbar button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+#pet-toolbar button svg {
+  width: 16px;
+  height: 16px;
+}
+#pet-toolbar button:hover {
+  background: #f4eef3;
+}
+#pet-toolbar button.primary,
+#pet-toolbar button[aria-pressed="true"] {
+  background: #fbe5f0;
+  color: #b84480;
+}
+#pet-toolbar button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+#pet-toolbar button:focus-visible {
+  outline: 2px solid #b84480;
+  outline-offset: 1px;
+}
+
+#pet-toolbar button::after {
+  content: attr(data-label);
+  position: absolute;
+  z-index: 1;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #322a35;
+  color: #fff;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#pet-toolbar button:hover::after {
+  opacity: 1;
+  visibility: visible;
+}
+#pet-toolbar[data-position="bottom"] button::after {
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+#pet-toolbar[data-position="left"] button::after {
+  left: calc(100% + 12px);
+}
+#pet-toolbar[data-position="right"] button::after {
+  right: calc(100% + 12px);
+}
+#pet-toolbar .toolbar-divider {
+  width: 16px;
+  height: 1px;
+  margin: 2px 0;
+  background: #e8e3e9;
+}
+#pet-toolbar[data-position="bottom"] .toolbar-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #pet-toolbar,
+  #pet-toolbar.visible {
+    transition: none;
+    translate: none;
+  }
+}

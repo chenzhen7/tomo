@@ -1,0 +1,221 @@
+/* 宠物电话：全屏通话页的视觉零件。颜色取自聊天主题变量，跟随角色色相。 */
+
+.pet-call-pop {
+  animation: pet-call-pop 0.22s ease-out;
+}
+
+@keyframes pet-call-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.pet-call-fullscreen {
+  background:
+    radial-gradient(
+      circle at 50% 24%,
+      color-mix(in oklab, var(--primary) 24%, transparent),
+      transparent 56%
+    ),
+    radial-gradient(
+      circle at 8% 92%,
+      color-mix(in oklab, var(--secondary) 70%, transparent),
+      transparent 46%
+    ),
+    radial-gradient(
+      circle at 92% 6%,
+      color-mix(in oklab, var(--accent) 70%, transparent),
+      transparent 44%
+    ),
+    radial-gradient(
+        color-mix(in oklab, var(--foreground) 8%, transparent) 1px,
+        transparent 1.4px
+      )
+      0 0 / 24px 24px,
+    var(--background);
+}
+
+/* 光环挂在头像容器里，随角色一起移动 */
+.pet-call-fullscreen-halo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(40vh, 24rem);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--primary) 32%, transparent),
+    transparent 68%
+  );
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+/* 160px：角色保持存在感，但把画面中心让给字幕 */
+.pet-call-fullscreen-portrait-grid {
+  position: relative;
+  width: 10rem;
+}
+
+.pet-call-portrait {
+  position: relative;
+  background: radial-gradient(
+    circle at 46% 38%,
+    var(--card) 12%,
+    var(--accent) 86%
+  );
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 10px 24px -14px color-mix(in oklab, var(--primary) 45%, transparent);
+  transition: box-shadow 0.5s ease;
+}
+
+/* 长台词在卡内滚动：不显示滚动条，滚动位置由组件跟到最新一句 */
+.pet-call-subtitles {
+  scrollbar-width: none;
+}
+
+.pet-call-subtitles::-webkit-scrollbar {
+  display: none;
+}
+
+/* 两圈错开的呼吸环：只有「呼叫中」才扩散，接通后停在柔和的常亮光晕 */
+.pet-call-portrait::before,
+.pet-call-portrait::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 1px solid color-mix(in oklab, var(--primary) 55%, transparent);
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+
+[data-phase="calling"] .pet-call-portrait::before {
+  animation: pet-call-ripple 2.4s ease-out infinite;
+}
+
+[data-phase="calling"] .pet-call-portrait::after {
+  animation: pet-call-ripple 2.4s ease-out 1.2s infinite;
+}
+
+[data-phase="connected"] .pet-call-portrait {
+  box-shadow:
+    inset 0 0 0 1px var(--border),
+    0 0 0 5px color-mix(in oklab, var(--primary) 12%, transparent),
+    0 12px 30px -14px color-mix(in oklab, var(--primary) 55%, transparent);
+}
+
+@keyframes pet-call-ripple {
+  from {
+    transform: scale(0.98);
+    opacity: 0.75;
+  }
+  to {
+    transform: scale(1.36);
+    opacity: 0;
+  }
+}
+
+/* 「正在呼叫」的三个点 */
+.pet-call-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.pet-call-dots span {
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  animation: pet-call-dot 1.2s ease-in-out infinite;
+}
+
+.pet-call-dots span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.pet-call-dots span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes pet-call-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+/* 通话中的声音条：高度和相位都错开，像随机音量 */
+.pet-call-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 10px;
+}
+
+.pet-call-wave span {
+  width: 2.5px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transform-origin: center;
+  animation: pet-call-wave 1s ease-in-out infinite;
+}
+
+.pet-call-wave span:nth-child(1) {
+  animation-delay: -0.9s;
+  animation-duration: 1.1s;
+}
+
+.pet-call-wave span:nth-child(2) {
+  animation-delay: -0.5s;
+  animation-duration: 0.8s;
+}
+
+.pet-call-wave span:nth-child(3) {
+  animation-delay: -0.2s;
+  animation-duration: 1.3s;
+}
+
+.pet-call-wave span:nth-child(4) {
+  animation-delay: -0.7s;
+  animation-duration: 0.95s;
+}
+
+@keyframes pet-call-wave {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-call-pop,
+  .pet-call-portrait::before,
+  .pet-call-portrait::after,
+  .pet-call-dots span,
+  .pet-call-wave span {
+    animation: none;
+  }
+
+  .pet-call-dots span {
+    opacity: 0.6;
+  }
+
+  .pet-call-wave span {
+    transform: scaleY(0.45);
+  }
+}

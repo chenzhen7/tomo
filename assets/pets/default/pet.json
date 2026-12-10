@@ -1,0 +1,9 @@
+{
+  "name": "tomo 占位宠物",
+  "slug": "tomo-placeholder",
+  "kind": "creature",
+  "tags": [
+    "placeholder"
+  ],
+  "note": "离线美术资产，代码不引用它（内置默认宠物机制已删除）。需要一只宠物看效果时，用详情页「更换宠物」直接选这个文件夹"
+}

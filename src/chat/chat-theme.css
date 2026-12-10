@@ -1,0 +1,201 @@
+/* 聊天页主题（樱花）。
+   色相与彩度由当前角色的形象推导（设置页「聊天偏好 · 外观」可关；
+   见 use-character-theme.ts），明度在这里按亮/暗两套写死。
+   类挂在 <html> 上：开关关闭时整个类被摘掉，全部规则（含结构挂点）一起失效，
+   聊天页回落 index.css 原本的黑白配色。
+   只挂在聊天窗口的 <html> 上（.chat-themed），管理窗口是另一个 renderer、另一套颜色；
+   弹窗 / 下拉 / Toast 走 portal，也靠 html 级变量一起换色。 */
+
+.chat-themed {
+  /* hook 会按角色覆写这两项；默认是樱花粉，用于没有身体或图集取不到彩色 */
+  --chat-h: 350;
+  --chat-c: 0.14;
+
+  --background: oklch(0.99 0.006 var(--chat-h));
+  --foreground: oklch(0.29 0.03 var(--chat-h));
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.72 var(--chat-c) var(--chat-h));
+  --primary-foreground: oklch(0.24 0.05 var(--chat-h));
+  --secondary: oklch(0.965 0.018 var(--chat-h));
+  --secondary-foreground: oklch(0.35 0.05 var(--chat-h));
+  --muted: oklch(0.96 0.02 var(--chat-h));
+  --muted-foreground: oklch(0.54 0.04 var(--chat-h));
+  --accent: oklch(0.955 0.025 var(--chat-h));
+  --accent-foreground: oklch(0.35 0.06 var(--chat-h));
+  --border: oklch(0.92 0.025 var(--chat-h));
+  --input: oklch(0.92 0.025 var(--chat-h));
+  --ring: oklch(0.75 calc(var(--chat-c) * 0.8) var(--chat-h));
+  --sidebar: oklch(0.975 0.014 var(--chat-h));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: oklch(0.94 0.035 var(--chat-h));
+  --sidebar-accent-foreground: oklch(0.35 0.07 var(--chat-h));
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --chat-canvas:
+    radial-gradient(
+      circle at 92% -5%,
+      oklch(0.92 calc(var(--chat-c) * 0.45) var(--chat-h) / 0.85),
+      transparent 38%
+    ),
+    radial-gradient(
+      circle at -5% 105%,
+      oklch(0.94 0.045 calc(var(--chat-h) + 30) / 0.8),
+      transparent 42%
+    ),
+    radial-gradient(
+        oklch(0.82 0.05 var(--chat-h) / 0.35) 1px,
+        transparent 1.4px
+      )
+      0 0 / 22px 22px,
+    var(--background);
+  --chat-header-bg: oklch(1 0 0 / 0.55);
+  --chat-user-bubble: linear-gradient(
+    135deg,
+    oklch(0.93 calc(var(--chat-c) * 0.35) calc(var(--chat-h) + 6)),
+    oklch(0.87 calc(var(--chat-c) * 0.7) calc(var(--chat-h) - 4))
+  );
+  --chat-user-shadow: 0 6px 16px -8px
+    oklch(0.6 var(--chat-c) var(--chat-h) / 0.4);
+  --chat-ai-bubble: oklch(1 0 0);
+  --chat-ai-ring: oklch(0.91 0.04 var(--chat-h));
+  --chat-ai-shadow: 0 4px 14px -8px oklch(0.6 0.08 var(--chat-h) / 0.22);
+  --chat-composer-bg: var(--card);
+  --chat-composer-ring: var(--border);
+  --chat-composer-shadow: 0 8px 24px -16px oklch(0 0 0 / 0.25);
+  --chat-pill-bg: oklch(0.93 0.05 var(--chat-h));
+  --chat-pill-fg: oklch(0.48 calc(var(--chat-c) * 0.9) var(--chat-h));
+  --chat-hero-glow: radial-gradient(
+    circle,
+    oklch(0.9 calc(var(--chat-c) * 0.55) var(--chat-h) / 0.9),
+    oklch(0.95 0.04 calc(var(--chat-h) + 30) / 0.5) 55%,
+    transparent 70%
+  );
+}
+
+.dark.chat-themed {
+  --background: oklch(0.2 0.022 var(--chat-h));
+  --foreground: oklch(0.95 0.012 var(--chat-h));
+  --card: oklch(0.25 0.028 var(--chat-h));
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.25 0.028 var(--chat-h));
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.74 var(--chat-c) var(--chat-h));
+  --primary-foreground: oklch(0.2 0.03 var(--chat-h));
+  --secondary: oklch(0.28 0.03 var(--chat-h));
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.28 0.03 var(--chat-h));
+  --muted-foreground: oklch(0.72 0.035 var(--chat-h));
+  --accent: oklch(0.3 0.04 var(--chat-h));
+  --accent-foreground: var(--foreground);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.6 calc(var(--chat-c) * 0.7) var(--chat-h));
+  --sidebar: oklch(0.23 0.026 var(--chat-h));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: oklch(0.31 0.05 var(--chat-h));
+  --sidebar-accent-foreground: oklch(0.95 0.03 var(--chat-h));
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --chat-canvas:
+    radial-gradient(
+      circle at 92% -5%,
+      oklch(0.42 calc(var(--chat-c) * 0.7) var(--chat-h) / 0.45),
+      transparent 40%
+    ),
+    radial-gradient(
+      circle at -5% 105%,
+      oklch(0.4 0.06 calc(var(--chat-h) + 30) / 0.4),
+      transparent 42%
+    ),
+    radial-gradient(oklch(1 0 0 / 0.06) 1px, transparent 1.4px) 0 0 / 22px 22px,
+    var(--background);
+  --chat-header-bg: oklch(0.2 0.022 var(--chat-h) / 0.6);
+  --chat-user-bubble: linear-gradient(
+    135deg,
+    oklch(0.8 calc(var(--chat-c) * 0.55) calc(var(--chat-h) + 6)),
+    oklch(0.72 var(--chat-c) calc(var(--chat-h) - 4))
+  );
+  --chat-user-shadow: 0 6px 18px -8px
+    oklch(0.6 var(--chat-c) var(--chat-h) / 0.5);
+  --chat-ai-bubble: oklch(0.27 0.03 var(--chat-h));
+  --chat-ai-ring: oklch(1 0 0 / 8%);
+  --chat-ai-shadow: none;
+  /* 输入框在深色背景上最容易糊成一片：底色比 card 再抬一档，描边和顶部高光给足层次 */
+  --chat-composer-bg: oklch(0.3 0.032 var(--chat-h));
+  --chat-composer-ring: oklch(1 0 0 / 16%);
+  --chat-composer-shadow:
+    0 14px 36px -14px oklch(0 0 0 / 0.7), inset 0 1px 0 oklch(1 0 0 / 8%);
+  --chat-pill-bg: oklch(0.35 0.07 var(--chat-h));
+  --chat-pill-fg: oklch(0.9 calc(var(--chat-c) * 0.6) var(--chat-h));
+  --chat-hero-glow: radial-gradient(
+    circle,
+    oklch(0.45 var(--chat-c) var(--chat-h) / 0.55),
+    transparent 70%
+  );
+}
+
+/* ---- 结构挂点：组件只挂类名，颜色全部来自上面的变量 ---- */
+
+.chat-themed .chat-canvas {
+  background: var(--chat-canvas);
+}
+
+.chat-themed .chat-header {
+  background: var(--chat-header-bg);
+  backdrop-filter: blur(14px);
+}
+
+.chat-themed .chat-composer-wrap {
+  background: transparent;
+}
+
+.chat-themed .chat-composer {
+  background: var(--chat-composer-bg);
+  box-shadow:
+    0 0 0 1px var(--chat-composer-ring),
+    var(--chat-composer-shadow);
+}
+
+.chat-themed .chat-bubble-user {
+  background: var(--chat-user-bubble);
+  box-shadow: var(--chat-user-shadow);
+}
+
+.chat-themed .chat-bubble-ai {
+  background: var(--chat-ai-bubble);
+  box-shadow:
+    0 0 0 1px var(--chat-ai-ring),
+    var(--chat-ai-shadow);
+}
+
+.chat-themed button.chat-bubble-ai:hover {
+  filter: brightness(0.97);
+}
+
+.dark.chat-themed button.chat-bubble-ai:hover {
+  filter: brightness(1.12);
+}
+
+.chat-themed .chat-pill {
+  background: var(--chat-pill-bg);
+  color: var(--chat-pill-fg);
+}
+
+.chat-themed .chat-hero-glow {
+  background: var(--chat-hero-glow);
+}
+
+.chat-themed .chat-sparkle {
+  color: oklch(0.72 var(--chat-c) var(--chat-h));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-themed .chat-sparkle {
+    animation: none;
+  }
+}

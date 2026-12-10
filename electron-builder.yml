@@ -1,0 +1,87 @@
+# electron-builder 配置（Windows NSIS 安装包、macOS dmg 镜像）
+# 产物输出到 release/，由 npm run dist 触发（tsc + vite + esbuild 之后打包）
+
+appId: com.chenzhen.tomo
+productName: tomo
+copyright: Copyright © 2026 chenzhen
+
+directories:
+  output: release
+
+# 只打包渲染产物 + 主进程构建产物（dist + esbuild 输出的 .cjs）；
+# 不打包 electron/src（TS 源码），避免源码随安装包分发；
+# 生产依赖 node_modules 由 electron-builder 自动纳入
+#
+# 这里用通配 `electron/*.cjs` 而**不是逐条列文件名**：逐条列过一次，加宠物窗口时
+# 漏掉了 pet-preload.cjs，而宠物渲染器通篇是 `window.tomoPet?.` 可选链——打包版里
+# preload 404 既不崩也不报，只是那个窗口什么都不画（2026-09-23 修）。通配让它不再可能漂移。
+files:
+  - dist/**
+  - electron/*.cjs
+  # 运行时图标（electron/src/main.ts、electron/src/tray.ts）
+  - build/icon.ico
+  - build/trayTemplate.png
+  - build/trayTemplate@2x.png
+
+# better-sqlite3 是原生模块：.node 必须从 asar 解包，否则运行时原生加载失败
+asarUnpack:
+  - "**/*.node"
+
+# 两个角色制作 skill 随包分发（设置页「角色制作工具」一键装进各 Agent 的 skill 目录）。
+# 放 extraResources（resources/ 下、asar 外）而不是 files：pack.py/tts.py 等脚本要被
+# 外部 Python 子进程 spawn，asar 里的文件外部进程读不到。
+# filter 排除开发资产（测试/缓存）——装机用户用不上；运行时哈希对比不做任何过滤，
+# 过滤规则只存在于这里（两份规则迟早漂移）
+extraResources:
+  - from: skills/make-character
+    to: skills/make-character
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+  - from: skills/tomo-hatch-pet
+    to: skills/tomo-hatch-pet
+    filter:
+      - "**/*"
+      - "!tests/**"
+      - "!**/__pycache__/**"
+  # 字体许可（OFL 1.1 要求随字体分发许可文本）
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+
+# 原生模块按 Electron ABI 重建（默认已开启，显式声明意图）
+npmRebuild: true
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  shortcutName: tomo
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  artifactName: tomo-${version}-setup.${ext}
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.productivity
+  identity: "-"            # ad-hoc：Apple Silicon 上未签名 app 无法启动
+  hardenedRuntime: false   # ad-hoc 下避免 library validation 拦原生模块
+  gatekeeperAssess: false
+  artifactName: tomo-${version}-${arch}.dmg
+  extendInfo:
+    # 角色通话采集麦克风时缺少用途声明会被 macOS 终止（docs/contracts/通话契约.md）。
+    NSMicrophoneUsageDescription: 用于角色通话时接收你的语音输入
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+
+# 官方 Windows 构建的更新源由 .github/workflows/release.yml 注入，避免自建版本连到官方更新源。

@@ -1,0 +1,11 @@
+tomo-hatch-pet
+
+This component is derived from the hatch-pet workflow distributed with OpenAI
+Codex (https://github.com/openai/codex), adapted for tomo's character packaging
+flow.
+
+Original work copyright its respective authors (OpenAI Codex hatch-pet).
+Modifications copyright 2026 chenzhen.
+
+Licensed under the Apache License, Version 2.0. See LICENSE.txt for the full
+license text.

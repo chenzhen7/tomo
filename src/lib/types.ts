@@ -1,0 +1,167 @@
+/**
+ * 共享契约类型的渲染进程入口。
+ * 三条唯一来源：身份与数据模型 = src/shared/types.ts；事件语义层 = src/shared/events.ts；
+ * 本地资源协议（含 PetDex 来源标签）= src/shared/tomo-res-url.ts。主进程同源。
+ */
+
+export {
+  AGENT_IDS,
+  AGENT_META,
+  isAgentId,
+  type AgentId,
+  type AudioBinding,
+  type BindingsView,
+  type CharacterCardInfo,
+  type CharacterInfo,
+  type CharactersView,
+  type EventOutcome,
+  type GuardSettings,
+  type InstalledPetView,
+  type MakerToolAgentView,
+  type MakerToolStatus,
+  type MakerToolsView,
+  type RecentEvent,
+  type RuntimeInfo,
+  type SettingsSectionKey,
+  type SettingsView,
+  type TomoApi,
+  type UpdateStatus,
+  type UpdateView,
+} from "../shared/types"
+
+export {
+  STATS_RANGES,
+  STATS_RETENTION_DAYS,
+  isStatsRange,
+  type ChatBucket,
+  type ChatStats,
+  type CharacterActivity,
+  type EventBucket,
+  type EventStats,
+  type EventTypeSlice,
+  type ExpressionStats,
+  type PetStats,
+  type SkipReasonSlice,
+  type StatsKpi,
+  type StatsRange,
+  type StatsView,
+  type VoiceStats,
+  type WeeklyCharacter,
+  type WeeklyReport,
+} from "../shared/stats"
+
+export {
+  PETDEX_SOURCES,
+  PETDEX_SOURCE_LABEL,
+  isPetdexSource,
+  type PetdexSource,
+} from "../shared/tomo-res-url"
+
+export {
+  EVENT_AI_MISSING,
+  EVENT_AI_MISSING_LABEL,
+  type EventAiMissing,
+  type EventAiSettingsView,
+} from "../shared/event-ai"
+
+export {
+  ABSTRACT_EVENTS,
+  ABSTRACT_EVENT_META,
+  VOICE_EVENTS,
+  eventMeta,
+  isAbstractEvent,
+  isBindable,
+  isReachable,
+  missingVoiceEvents,
+  type AbstractEvent,
+  type AbstractEventMeta,
+} from "../shared/events"
+
+export {
+  THINKING_LEVELS,
+  VENDOR_IDS,
+  VENDOR_PRESETS,
+  PROVIDER_ERROR_LABEL,
+  isThinkingLevel,
+  isVendorId,
+  type ChatModelConfig,
+  type ModelEntry,
+  type ModelEntryView,
+  type ModelSettingsView,
+  type ModelTestInput,
+  type ProviderErrorCode,
+  type ProviderTestResult,
+  type SaveModelInput,
+  type ThinkingLevel,
+  type ThinkingRequest,
+  type ThinkingState,
+  type VendorId,
+} from "../shared/providers"
+
+export {
+  MODEL_CATALOG,
+  anthropicDefaultMaxTokens,
+  catalogFor,
+  defaultThinkingState,
+  findModelSpec,
+  thinkingCapabilityFor,
+  type ModelSpec,
+  type ThinkingSpec,
+} from "../shared/models"
+
+export {
+  ASR_VENDOR_IDS,
+  ASR_VENDOR_PRESETS,
+  CALL_DIRECTIONS,
+  CALL_PHASES,
+  CALL_RECONNECT_DELAY_MS,
+  CALL_SILENCE_HINT_MS,
+  CALL_VAD_END_MS,
+  CALL_VAD_ONSET_MS,
+  isAsrVendorId,
+  isSaveAsrVendorInput,
+  type AsrModelPreset,
+  type AsrSettingsView,
+  type AsrTestResult,
+  type AsrVendorId,
+  type AsrVendorPreset,
+  type AsrVendorView,
+  type CallDirection,
+  type CallPhase,
+  type SaveAsrVendorInput,
+} from "../shared/call"
+
+export {
+  DEFAULT_VOICE_FREQUENCY_PERCENT,
+  TTS_VENDOR_IDS,
+  TTS_VENDOR_PRESETS,
+  VOICE_MAX_CHARS,
+  VOICE_MAX_PER_ROUND,
+  VOICE_MAX_SECONDS,
+  VOICE_MIN_CHARS,
+  estimateVoiceSeconds,
+  formatVoiceDuration,
+  isCharacterVoice,
+  isSaveTtsEntryInput,
+  isTtsVendorId,
+  isVoiceFrequencyPercent,
+  transcriptKeysFrom,
+  voiceBubbleWidth,
+  voiceKey,
+  voiceTextEligibility,
+  type CharacterVoice,
+  type SaveTtsEntryInput,
+  type TranscriptMessageLike,
+  type TtsEntry,
+  type TtsEntryView,
+  type TtsSettingsView,
+  type TtsTestResult,
+  type TtsVendorId,
+  type TtsVendorPreset,
+  type TtsVoice,
+  type VoiceEligibility,
+  type VoiceErrorCode,
+  type VoiceFrequencyPercent,
+  type VoiceSettingsView,
+  type VoiceSkipReason,
+} from "../shared/tts"
