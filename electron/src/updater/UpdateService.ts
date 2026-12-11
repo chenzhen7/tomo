@@ -1,4 +1,5 @@
 import type { UpdateStatus, UpdateView } from "../../../src/shared/types"
+import type { NativePrompt, UpdaterService } from "./UpdaterService"
 
 /**
  * electron-updater 的 autoUpdater 最小切面（真实实现由 main.ts 注入；
@@ -12,13 +13,6 @@ export interface UpdaterLike {
   downloadUpdate(): Promise<unknown>
   quitAndInstall(): void
 }
-
-/** 强制流程的原生弹窗（渲染进程可能尚未就绪，故走主进程系统对话框） */
-export type NativePrompt = (opts: {
-  title: string
-  message: string
-  buttons: string[]
-}) => Promise<number>
 
 interface UpdateServiceHooks {
   /** 状态变化时推送渲染进程 */
@@ -39,7 +33,7 @@ const errMsg = (err: unknown) =>
  * 强制模式（闸门拦截）：发现新版本后跳过「是否下载」直接下载
  * （用户已在闸门弹窗同意更新），下载完成 / 失败均走原生弹窗。
  */
-export class UpdateService {
+export class UpdateService implements UpdaterService {
   private status: UpdateStatus = { state: "idle" }
   private readonly updater: UpdaterLike
   private readonly currentVersion: string
@@ -109,6 +103,7 @@ export class UpdateService {
       currentVersion: this.currentVersion,
       supported: true,
       forced: this.forced,
+      installMode: "auto",
       status: this.status,
     }
   }

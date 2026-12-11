@@ -75,7 +75,7 @@ import type { CharacterService } from "./service/CharacterService"
 import { characterDir } from "./service/characterDir"
 import type { PetdexLibraryService } from "./service/PetdexLibraryService"
 import type { MakerToolsService } from "./service/MakerToolsService"
-import type { UpdateService } from "./updater/UpdateService"
+import type { UpdaterService } from "./updater/UpdaterService"
 import type { StatsService } from "./stats/StatsService"
 
 const clamp = (v: number, min: number, max: number) =>
@@ -126,7 +126,7 @@ export interface IpcDeps {
   /** userData/characters：每个角色一个私有目录 */
   charactersRoot: string
   /** 更新服务；dev 模式禁用（null），所有更新 IPC 返回 null */
-  updater: UpdateService | null
+  updater: UpdaterService | null
   /** Provider / 全局模型配置（Key 只在这里落库，视图只回 hasKey） */
   modelSettings: ModelSettingsService
   /** 语音模型 / 每角色音色 / 频率（Key 同样只回 hasKey） */
@@ -948,12 +948,18 @@ export function registerIpc(d: IpcDeps) {
         currentVersion: app.getVersion(),
         supported: false,
         forced: false,
+        installMode: "auto",
         status: { state: "idle" },
       },
   )
   // 手动检查：失败抛错由渲染进程 toast（启动自动检查的失败在 UpdateService.start 内消化）
   ipcMain.handle(IPC.checkUpdate, () => d.updater?.check() ?? null)
-  ipcMain.handle(IPC.downloadUpdate, () => d.updater?.download())
+  ipcMain.handle(IPC.downloadUpdate, (_e, source?: unknown) => {
+    if (source !== undefined && source !== "website" && source !== "github") {
+      throw new Error(`非法的下载来源：${String(source)}`)
+    }
+    return d.updater?.download(source)
+  })
   ipcMain.handle(IPC.quitAndInstallUpdate, () => d.updater?.quitAndInstall())
 
   /**

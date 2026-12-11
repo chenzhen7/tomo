@@ -7,6 +7,7 @@ const view = (status: UpdateStatus, forced = false): UpdateView => ({
   currentVersion: "0.1.5",
   supported: true,
   forced,
+  installMode: "auto",
   status,
 })
 

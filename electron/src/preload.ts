@@ -130,7 +130,7 @@ const api: TomoApi = {
   },
   getUpdateView: () => ipcRenderer.invoke(IPC.getUpdateView),
   checkUpdate: () => ipcRenderer.invoke(IPC.checkUpdate),
-  downloadUpdate: () => ipcRenderer.invoke(IPC.downloadUpdate),
+  downloadUpdate: (source) => ipcRenderer.invoke(IPC.downloadUpdate, source),
   quitAndInstallUpdate: () => ipcRenderer.invoke(IPC.quitAndInstallUpdate),
   onUpdateStatus: (cb) => {
     const listener = (_e: unknown, view: UpdateView) => cb(view)

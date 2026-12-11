@@ -25,6 +25,7 @@ export {
   type SettingsSectionKey,
   type SettingsView,
   type TomoApi,
+  type UpdateDownloadSource,
   type UpdateStatus,
   type UpdateView,
 } from "../shared/types"

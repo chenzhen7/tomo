@@ -49,7 +49,7 @@ tomo 看着你的 AI Coding Agent 干活，把它的工作变成看得见、听�
 支持 **Windows 10/11 x64** 和 **macOS（Apple Silicon / Intel）**。
 
 - **Windows** 安装包未签名，首次运行可能触发 SmartScreen 警告。信任来源时点「更多信息 → 仍要运行」。`electron-updater` 对更新包做 SHA-512 完整性校验。
-- **macOS** 用户按芯片选 dmg（Apple Silicon 选 `arm64`，Intel 选 `x64`），打开后将 `tomo.app` 拖入「应用程序」（Applications）。应用使用 ad-hoc 签名。首次打开被 Gatekeeper 拦截且信任来源时，右键选「打开」，或到「系统设置 → 隐私与安全性 → 仍要打开」。必要时在终端执行 `xattr -dr com.apple.quarantine /Applications/tomo.app`。macOS 不启用自动更新，新版本需手动下载安装。[更新机制](docs/更新机制.md#已知限制)
+- **macOS** 用户按芯片选 dmg（Apple Silicon 选 `arm64`，Intel 选 `x64`），打开后将 `tomo.app` 拖入「应用程序」（Applications）。应用使用 ad-hoc 签名。首次打开被 Gatekeeper 拦截且信任来源时，右键选「打开」，或到「系统设置 → 隐私与安全性 → 仍要打开」。必要时在终端执行 `xattr -dr com.apple.quarantine /Applications/tomo.app`。macOS 不支持应用内自动安装：有新版本时会在应用内提示，可选择官网或 GitHub 下载 dmg，下载后手动拖入「应用程序」。[更新机制](docs/更新机制.md#已知限制)
 
 ## 从源码构建
 
@@ -81,7 +81,7 @@ npm run dist
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | `MARKET_BASE_URL` | `https://tomo.vocallabs.cn` | 角色市场 API 的基础地址 |
-| `UPDATE_BASE_URL` | *（空）* | Windows 的 `electron-updater` generic 更新源地址，留空关闭更新检查 |
+| `UPDATE_BASE_URL` | *（空）* | 更新源地址（Windows 自动更新 / macOS 版本提示），留空关闭更新检查 |
 
 在 Windows 上配置自定义更新源（Bash）：
 
@@ -99,7 +99,7 @@ $env:UPDATE_BASE_URL="https://example.com/updates/"
 npm run dist -- --config.publish.provider=generic --config.publish.url=https://example.com/updates/
 ```
 
-`UPDATE_BASE_URL` 只控制应用内的版本闸门与检查；`--config.publish.*` 让 electron-builder 把 `app-update.yml` 写进安装包。两者要么都配，要么都不配。
+`UPDATE_BASE_URL` 控制应用内的版本闸门与检查。Windows 自动更新还需要 `--config.publish.*`，让 electron-builder 把 `app-update.yml` 写进安装包；macOS 只读更新源上的 `mac-latest.json`，构建时只需 `UPDATE_BASE_URL`。
 
 > 配置项一律用长写 `--config.x=y`：PowerShell 会把 `-c.x=y` 拆成 `-c` + `.x=y` 两个参数。
 

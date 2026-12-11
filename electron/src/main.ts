@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { app, BrowserWindow, dialog, session } from "electron"
+import { app, BrowserWindow, dialog, session, shell } from "electron"
 import { autoUpdater } from "electron-updater"
 
 import { applyAutostart, hasHiddenArg, isStartedHidden } from "./autostart"
@@ -12,7 +12,11 @@ import { AntigravityAdapter } from "./agent/AntigravityAdapter"
 import { ClaudeCodeAdapter } from "./agent/ClaudeCodeAdapter"
 import { CodeBuddyAdapter } from "./agent/CodeBuddyAdapter"
 import type { AgentAdapter, AgentRegistry } from "./agent/AgentAdapter"
-import type { AgentId, NavigateTarget } from "../../src/shared/types"
+import type {
+  AgentId,
+  NavigateTarget,
+  UpdateView,
+} from "../../src/shared/types"
 import { CodexAdapter } from "./agent/CodexAdapter"
 import { CopilotAdapter } from "./agent/CopilotAdapter"
 import { CursorAdapter } from "./agent/CursorAdapter"
@@ -95,12 +99,18 @@ import { MakerToolsService } from "./service/MakerToolsService"
 import { StickerService } from "./service/StickerService"
 import { TomoTray } from "./tray"
 import { GateService } from "./updater/GateService"
+import { MacUpdateService } from "./updater/MacUpdateService"
 import { UpdateService } from "./updater/UpdateService"
+import type { NativePrompt, UpdaterService } from "./updater/UpdaterService"
 import { attachWindowChrome, registerWindowChromeIpc } from "./window-chrome"
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "http://localhost:8666"
-// 更新渠道的适用平台见 docs/更新机制.md「已知限制」。
-const UPDATES_ENABLED = process.platform === "win32" && app.isPackaged && UPDATE_BASE_URL !== ""
+// Windows 走 electron-updater 自动下载安装；macOS 走「检查清单 + 浏览器下载手动安装」
+// （ad-hoc 签名无法通过 Squirrel.Mac 自更新）。平台限制见 docs/更新机制.md「已知限制」。
+const UPDATES_ENABLED =
+  app.isPackaged &&
+  UPDATE_BASE_URL !== "" &&
+  (process.platform === "win32" || process.platform === "darwin")
 
 /** 登录自启拉起：只起托盘 + 宠物，不弹管理窗口 */
 let START_HIDDEN = false
@@ -764,32 +774,38 @@ async function boot() {
   console.log(`[tomo] hook 服务已监听 127.0.0.1:${server.port}`)
 
   const library = new AudioLibraryService(events)
-  if (UPDATES_ENABLED) {
+  const updater: UpdaterService | null = (() => {
+    if (!UPDATES_ENABLED) return null
+    const prompt: NativePrompt = (opts) =>
+      dialog
+        .showMessageBox({
+          type: "warning",
+          title: opts.title,
+          message: opts.message,
+          buttons: opts.buttons,
+          defaultId: 0,
+          cancelId: opts.buttons.length - 1,
+          noLink: true,
+        })
+        .then((r) => r.response)
+    const hooks = {
+      emit: (view: UpdateView) =>
+        mainWindow?.webContents.send(IPC.updateStatus, view),
+      prompt,
+      quit: () => app.quit(),
+    }
+    if (process.platform === "darwin") {
+      return new MacUpdateService(
+        app.getVersion(),
+        `${UPDATE_BASE_URL.replace(/\/+$/, "")}/mac-latest.json`,
+        updateForced,
+        { ...hooks, openUrl: (url) => shell.openExternal(url) },
+      )
+    }
     // 以构建期地址为准，不依赖打包时是否写了 app-update.yml
     autoUpdater.setFeedURL({ provider: "generic", url: UPDATE_BASE_URL })
-  }
-  const updater = UPDATES_ENABLED
-    ? new UpdateService(
-        autoUpdater,
-        app.getVersion(),
-        updateForced,
-        {
-          emit: (view) =>
-            mainWindow?.webContents.send(IPC.updateStatus, view),
-          prompt: (opts) =>
-            dialog.showMessageBox({
-              type: "warning",
-              title: opts.title,
-              message: opts.message,
-              buttons: opts.buttons,
-              defaultId: 0,
-              cancelId: opts.buttons.length - 1,
-              noLink: true,
-            }).then((r) => r.response),
-          quit: () => app.quit(),
-        },
-      )
-    : null
+    return new UpdateService(autoUpdater, app.getVersion(), updateForced, hooks)
+  })()
   const ipc = registerIpc({
     characters,
     characterService,

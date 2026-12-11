@@ -89,6 +89,8 @@ jobs:
     timeout-minutes: 60
     env:
       MARKET_BASE_URL: https://tomo.vocallabs.cn
+      # macOS 无法自更新，但会读更新源上的 mac-latest.json 提示新版本并打开下载页
+      UPDATE_BASE_URL: https://tomo-cdn.vocallabs.cn/updates/
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
     steps:
@@ -113,11 +115,17 @@ jobs:
       - name: Build and package
         run: npm run dist
 
+      # 客户端检查更新用的清单：版本号 + 两个架构的 dmg 地址（发布时随安装包上传到更新源）
+      - name: Generate macOS update manifest
+        run: node scripts/gen-mac-manifest.mjs
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
           name: tomo-mac
-          path: release/*.dmg
+          path: |
+            release/*.dmg
+            release/mac-latest.json
           if-no-files-found: error
 
   publish:
@@ -143,4 +151,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             artifacts/tomo-win/*.exe artifacts/tomo-win/latest.yml artifacts/tomo-win/*.blockmap \
-            artifacts/tomo-mac/*.dmg --generate-notes
+            artifacts/tomo-mac/*.dmg artifacts/tomo-mac/mac-latest.json --generate-notes

@@ -240,8 +240,16 @@ export interface UpdateView {
   supported: boolean
   /** 闸门拦截的强制更新：弹窗不可关闭、无「以后再说」，错误走主进程原生弹窗 */
   forced: boolean
+  /**
+   * 安装方式：auto = 应用内下载并重启安装（Windows）；
+   * manual = 打开浏览器下载 dmg，用户手动安装（macOS，ad-hoc 签名无法自更新）
+   */
+  installMode: "auto" | "manual"
   status: UpdateStatus
 }
+
+/** macOS 手动更新的下载来源：官网落地页 / GitHub Release 页面 */
+export type UpdateDownloadSource = "website" | "github"
 
 // ---------------------------------------------------------------- 页面视图
 
@@ -504,8 +512,11 @@ export interface TomoApi {
   getUpdateView: () => Promise<UpdateView | null>
   /** 手动检查更新（设置页按钮）；检查失败抛错（调用方 toast），成功返回最新视图 */
   checkUpdate: () => Promise<UpdateView | null>
-  /** 下载已发现的更新（仅 available 状态有效，其余状态为空操作） */
-  downloadUpdate: () => Promise<void>
+  /**
+   * 下载已发现的更新（仅 available 状态有效，其余状态为空操作）。
+   * source 仅 macOS 手动模式使用：选择官网或 GitHub 下载页；Windows 忽略。
+   */
+  downloadUpdate: (source?: UpdateDownloadSource) => Promise<void>
   /** 重启并安装已下载的更新（仅 downloaded 状态有效） */
   quitAndInstallUpdate: () => Promise<void>
   /** 订阅更新状态推送；返回退订函数 */

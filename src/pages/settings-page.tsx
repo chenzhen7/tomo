@@ -682,7 +682,11 @@ function AboutSection() {
         ) : (
           <SettingsRow
             title="检查更新"
-            description="从更新源获取新版本；下载完成后可直接重启安装。"
+            description={
+              view?.installMode === "manual"
+                ? "从更新源获取新版本；下载后在浏览器打开安装包，手动安装。"
+                : "从更新源获取新版本；下载完成后可直接重启安装。"
+            }
           >
             {view?.status.state === "downloading" ? (
               <>
