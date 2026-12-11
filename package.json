@@ -1,7 +1,7 @@
 {
   "name": "tomo",
   "private": true,
-  "version": "3.4.2",
+  "version": "3.4.3",
   "description": "A desktop companion for AI coding agents",
   "author": "chenzhen <1583296383@qq.com>",
   "type": "module",
