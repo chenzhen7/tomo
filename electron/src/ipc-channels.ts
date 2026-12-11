@@ -213,6 +213,7 @@ export const IPC = {
   charactersChanged: "tomo:characters-changed",
   // 软件更新
   getUpdateView: "tomo:getUpdateView",
+  getChangelog: "tomo:getChangelog",
   checkUpdate: "tomo:checkUpdate",
   downloadUpdate: "tomo:downloadUpdate",
   quitAndInstallUpdate: "tomo:quitAndInstallUpdate",

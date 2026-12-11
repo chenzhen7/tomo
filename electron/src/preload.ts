@@ -129,6 +129,7 @@ const api: TomoApi = {
     return () => ipcRenderer.removeListener(IPC.petError, listener)
   },
   getUpdateView: () => ipcRenderer.invoke(IPC.getUpdateView),
+  getChangelog: () => ipcRenderer.invoke(IPC.getChangelog),
   checkUpdate: () => ipcRenderer.invoke(IPC.checkUpdate),
   downloadUpdate: (source) => ipcRenderer.invoke(IPC.downloadUpdate, source),
   quitAndInstallUpdate: () => ipcRenderer.invoke(IPC.quitAndInstallUpdate),

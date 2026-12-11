@@ -61,6 +61,52 @@ function semverInc(v, type) {
   throw new Error(`未知 bump 类型: ${type}`)
 }
 
+function isHigherVersion(version, target) {
+  const parts = version.split(".").map(Number)
+  const targetParts = target.split(".").map(Number)
+  const firstDifference = parts.findIndex((part, index) => part !== targetParts[index])
+  return firstDifference !== -1 && parts[firstDifference] > targetParts[firstDifference]
+}
+
+function checkChangelog(version) {
+  let versions = []
+  try {
+    const doc = JSON.parse(readFileSync(path.join(REPO_ROOT, "changelog.json"), "utf8"))
+    if (!Array.isArray(doc?.releases)) throw new Error("releases 必须是数组")
+
+    versions = doc.releases.map((entry) => entry?.version)
+    const matches = doc.releases.filter((entry) => entry?.version === version)
+    if (matches.length === 0) throw new Error(`缺少 v${version} 的条目`)
+    if (matches.length > 1) throw new Error(`v${version} 的条目重复`)
+    if (!Array.isArray(matches[0].changes) || matches[0].changes.length === 0) {
+      throw new Error(`v${version} 的 changes 必须是非空数组`)
+    }
+    for (const entryVersion of versions) {
+      if (typeof entryVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(entryVersion)) {
+        throw new Error("存在非法版本号，必须使用 x.y.z 格式")
+      }
+      if (isHigherVersion(entryVersion, version)) {
+        throw new Error(`v${entryVersion} 高于目标版本 v${version}`)
+      }
+    }
+  } catch (err) {
+    const today = new Date()
+    const date = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
+      .map((part) => String(part).padStart(2, "0")).join("-")
+    const template = JSON.stringify({
+      version,
+      date,
+      changes: [{ kind: "new", text: "请填写面向用户的改动" }],
+    }, null, 2)
+    const listed = versions.map((value) => typeof value === "string" ? value : "（非法版本）")
+    fail(
+      `changelog.json 无法发布目标版本 v${version}：${err.message}`,
+      `当前文件版本：${listed.join("、") || "无"}\n` +
+        `请在 releases 中写好目标版本条目并提交。条目模板（请替换示例文案）：\n${template}`,
+    )
+  }
+}
+
 // 0. 必须在项目根目录（下面所有命令都按相对路径跑）
 if (path.resolve(process.cwd()) !== REPO_ROOT) {
   fail(`请从项目根目录运行（当前: ${process.cwd()}）`)
@@ -100,6 +146,8 @@ try {
 }
 
 if (out(`git tag --list v${next}`)) fail(`tag v${next} 已存在，请检查是否已发布过`)
+
+checkChangelog(next)
 
 // 3. 单测放在 bump 之前：挂了就什么都不留
 if (skipTest) {

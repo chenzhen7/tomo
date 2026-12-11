@@ -3,12 +3,9 @@ import type {
   UpdateStatus,
   UpdateView,
 } from "../../../src/shared/types"
+import { compareVersions } from "../../../src/shared/version"
 import type { NativePrompt, UpdaterService } from "./UpdaterService"
-import {
-  compareVersions,
-  parseMacManifest,
-  type MacUpdateManifest,
-} from "./version"
+import { parseMacManifest, type MacUpdateManifest } from "./version"
 
 /** 清单请求超时：超时按检查失败处理（启动静默、手动检查 toast） */
 const TIMEOUT_MS = 5000

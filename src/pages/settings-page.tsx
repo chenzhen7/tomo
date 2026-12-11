@@ -18,6 +18,11 @@ import { toast } from "sonner"
 
 import qqGroupQrUrl from "@/assets/qq-group.png"
 
+import {
+  ChangelogEntries,
+  ChangelogNotice,
+  ChangelogSkeleton,
+} from "@/components/changelog-list"
 import { ChatAppearanceCard } from "@/components/chat-appearance-card"
 import { AsrModelCard } from "@/components/asr-model-card"
 import { ModelSettingsCard } from "@/components/model-settings-card"
@@ -29,6 +34,13 @@ import { TtsModelCard } from "@/components/tts-model-card"
 import { WorkContextCard } from "@/components/work-context-card"
 import { SettingsRow, SettingsSection } from "@/components/settings-layout"
 import { useTheme } from "@/components/theme-provider"
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -51,8 +63,10 @@ import { backend, toastError } from "@/lib/backend"
 import { navButtonClass } from "@/lib/nav-button"
 import { useCurrentAgent } from "@/lib/tomo-store"
 import { useUpdateStore } from "@/lib/update-store"
+import { useChangelog } from "@/lib/use-changelog"
 import { AGENT_META } from "@/lib/types"
 import { sliderValue } from "@/lib/utils"
+import { sortChangelogReleases } from "@/shared/changelog"
 import {
   DEFAULT_PET_SCALE,
   PET_OUTLINE_STYLES,
@@ -719,6 +733,10 @@ function AboutSection() {
         )}
       </SettingsSection>
 
+      {view?.supported === true && (
+        <ChangelogSection currentVersion={view.currentVersion} />
+      )}
+
       <SettingsSection title="社区">
         <div className="flex flex-col items-center gap-3 px-4 py-5">
           <p className="text-center text-sm text-muted-foreground">
@@ -746,5 +764,64 @@ function AboutSection() {
         </div>
       </SettingsSection>
     </>
+  )
+}
+
+function ChangelogSection({ currentVersion }: { currentVersion: string }) {
+  const { state, reload } = useChangelog()
+  if (state.status === "unsupported") return null
+  const releases = state.status === "ready" ? sortChangelogReleases(state.releases) : []
+  const newest = releases[0]
+
+  return (
+    <section className="flex flex-col gap-2.5">
+      <div>
+        <h2 className="text-sm font-semibold">更新日志</h2>
+        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+          每次发版的用户可见改动。
+        </p>
+      </div>
+
+      {newest ? (
+        <Accordion className="bg-card" defaultValue={[newest.version]}>
+          {releases.map((release) => (
+            <AccordionItem key={release.version} value={release.version}>
+              <AccordionTrigger className="border-0 underline-offset-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
+                <span className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-semibold tracking-[-0.01em] tabular-nums">
+                    v{release.version}
+                  </span>
+                  <time
+                    dateTime={release.date}
+                    className="text-xs font-normal text-muted-foreground tabular-nums"
+                  >
+                    {release.date}
+                  </time>
+                  {release.version === currentVersion && (
+                    <Badge variant="secondary">当前版本</Badge>
+                  )}
+                </span>
+              </AccordionTrigger>
+              <AccordionContent>
+                <ChangelogEntries changes={release.changes} />
+              </AccordionContent>
+            </AccordionItem>
+          ))}
+        </Accordion>
+      ) : (
+        <div className="rounded-2xl border bg-card p-4">
+          {state.status === "loading" ? (
+            <ChangelogSkeleton />
+          ) : state.status === "error" ? (
+            <ChangelogNotice
+              message={`更新内容加载失败：${state.message}`}
+              reload={reload}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">暂无更新记录</p>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

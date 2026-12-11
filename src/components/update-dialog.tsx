@@ -1,5 +1,10 @@
 import { toast } from "sonner"
 
+import {
+  ChangelogEntries,
+  ChangelogNotice,
+  ChangelogSkeleton,
+} from "@/components/changelog-list"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -12,6 +17,8 @@ import {
 import { backend, toastError } from "@/lib/backend"
 import type { UpdateDownloadSource } from "@/lib/types"
 import { dialogOpenFor, statusKey, useUpdateStore } from "@/lib/update-store"
+import { useChangelog } from "@/lib/use-changelog"
+import { changelogReleasesInRange } from "@/shared/changelog"
 
 /**
  * 更新弹窗（App 根挂载）：发现新版本 → 问「是否下载」→ 进度条 → 问「是否重启」。
@@ -20,7 +27,7 @@ import { dialogOpenFor, statusKey, useUpdateStore } from "@/lib/update-store"
  * 开合是派生值（dialogOpenFor，不做 effect setState）：available/downloading/downloaded 弹出；
  * 「以后再说/稍后/关闭」记 dismissedKey，状态再变化自动失效重新弹出。
  * 普通模式下载途中可关掉弹窗（下载继续），进度仍可在设置页「软件更新」卡片看到。
- * 错误不入弹窗：手动操作失败由 toast 覆盖，强制流程失败走原生弹窗。
+ * 更新操作失败由 toast 提示，强制流程失败走原生弹窗。
  */
 export function UpdateDialog() {
   const view = useUpdateStore((s) => s.view)
@@ -60,6 +67,10 @@ export function UpdateDialog() {
                     : "，是否下载？"}
               </DialogDescription>
             </DialogHeader>
+            <UpdateChangelog
+              currentVersion={view.currentVersion}
+              targetVersion={status.version}
+            />
             <DialogFooter>
               {!forced && (
                 <Button variant="outline" onClick={close}>
@@ -124,5 +135,65 @@ export function UpdateDialog() {
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+function UpdateChangelog({
+  currentVersion,
+  targetVersion,
+}: {
+  currentVersion: string
+  targetVersion: string
+}) {
+  const { state, reload } = useChangelog()
+
+  if (state.status === "loading") return <ChangelogSkeleton />
+  if (state.status === "error") {
+    return (
+      <ChangelogNotice
+        message={`更新内容加载失败：${state.message}`}
+        reload={reload}
+      />
+    )
+  }
+  if (state.status === "unsupported") {
+    return (
+      <ChangelogNotice
+        message="此构建未配置更新源，无法加载更新内容"
+        reload={reload}
+      />
+    )
+  }
+
+  const releases = changelogReleasesInRange(state.releases, currentVersion, targetVersion)
+  if (releases.length === 0) {
+    return <ChangelogNotice message="该版本暂无更新说明" reload={reload} />
+  }
+
+  return (
+    <div className="-mr-1.5 flex max-h-[280px] flex-col gap-4 overflow-y-auto overscroll-contain pr-1.5 [scrollbar-color:var(--border)_transparent] [scrollbar-width:thin]">
+      {releases[0].version !== targetVersion && (
+        <ChangelogNotice
+          message={`v${targetVersion} 暂无更新说明`}
+          reload={reload}
+        />
+      )}
+      {releases.map((release, index) => (
+        <div key={release.version} className={index > 0 ? "border-t pt-4" : undefined}>
+          <div className="mb-2.5 flex items-baseline gap-2">
+            <span className="text-[13px] font-semibold tracking-[-0.01em] tabular-nums">
+              v{release.version}
+            </span>
+            <time
+              dateTime={release.date}
+              className="text-xs text-muted-foreground tabular-nums"
+            >
+              {release.date}
+            </time>
+          </div>
+          <ChangelogEntries changes={release.changes} />
+        </div>
+      ))}
+    </div>
   )
 }

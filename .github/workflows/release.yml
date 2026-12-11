@@ -151,4 +151,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             artifacts/tomo-win/*.exe artifacts/tomo-win/latest.yml artifacts/tomo-win/*.blockmap \
-            artifacts/tomo-mac/*.dmg artifacts/tomo-mac/mac-latest.json --generate-notes
+            artifacts/tomo-mac/*.dmg artifacts/tomo-mac/mac-latest.json changelog.json --generate-notes

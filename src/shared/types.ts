@@ -7,6 +7,7 @@
  */
 
 import type { CharacterSettingsApi } from "./chat"
+import type { ChangelogRelease } from "./changelog"
 import type { AbstractEvent } from "./events"
 import type { EventAiFailureStage, EventAiSettingsView } from "./event-ai"
 import type {
@@ -508,8 +509,9 @@ export interface TomoApi {
    * **管理界面之外**的改动——托盘/桌宠右键的「停用桌宠」，否则页面开着时徽章会停在「使用中」。
    */
   onCharactersChanged: (cb: (view: CharactersView) => void) => () => void
-  /** 更新视图（当前版本 + 状态机）；dev 模式更新系统禁用，返回 null */
+  /** 更新视图（当前版本 + 状态机）；未启用更新源时返回 supported=false 的只读视图 */
   getUpdateView: () => Promise<UpdateView | null>
+  getChangelog: () => Promise<ChangelogRelease[] | null>
   /** 手动检查更新（设置页按钮）；检查失败抛错（调用方 toast），成功返回最新视图 */
   checkUpdate: () => Promise<UpdateView | null>
   /**

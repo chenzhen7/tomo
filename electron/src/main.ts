@@ -98,6 +98,10 @@ import { PetdexLibraryService } from "./service/PetdexLibraryService"
 import { MakerToolsService } from "./service/MakerToolsService"
 import { StickerService } from "./service/StickerService"
 import { TomoTray } from "./tray"
+import {
+  ChangelogService,
+  changelogUrlForUpdateSource,
+} from "./changelog/ChangelogService"
 import { GateService } from "./updater/GateService"
 import { MacUpdateService } from "./updater/MacUpdateService"
 import { UpdateService } from "./updater/UpdateService"
@@ -806,6 +810,11 @@ async function boot() {
     autoUpdater.setFeedURL({ provider: "generic", url: UPDATE_BASE_URL })
     return new UpdateService(autoUpdater, app.getVersion(), updateForced, hooks)
   })()
+  const changelog = UPDATES_ENABLED
+    ? new ChangelogService(changelogUrlForUpdateSource(UPDATE_BASE_URL), {
+        fetchImpl: systemFetch,
+      })
+    : null
   const ipc = registerIpc({
     characters,
     characterService,
@@ -823,6 +832,7 @@ async function boot() {
     adapters,
     charactersRoot,
     updater,
+    changelog,
     modelSettings,
     ttsSettings,
     asrSettings,
