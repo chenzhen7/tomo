@@ -348,10 +348,8 @@ def extract_stable_slot_frames(
     grid_columns: int,
     grid_rows: int,
 ) -> list[Image.Image]:
-    if grid_rows > 1:
-        # Stable-slots was designed for a single horizontal row. On a 2D grid,
-        # use the same deterministic slot crop; component extraction stays the
-        # default and the caller records this method for review.
+    groups = component_frame_groups(strip, frame_count, grid_columns, grid_rows)
+    if groups is None:
         return extract_slot_frames(
             strip,
             frame_count,
@@ -361,44 +359,39 @@ def extract_stable_slot_frames(
             grid_rows,
         )
 
-    groups = component_frame_groups(strip, frame_count, grid_columns, grid_rows)
+    # One viewport and one scale for the whole row set. Per-frame fit_to_cell would
+    # rescale and recentre each figure, which erases the vertical motion an
+    # animation needs (an idle bob, an airborne jump frame) and turns a pose
+    # change into a size pulse.
     padding = 4
-    if groups is not None:
-        bboxes = [component_bounds(group) for group in groups]
-        shared_top = max(0, min(bbox[1] for bbox in bboxes) - padding)
-        shared_bottom = min(strip.height, max(bbox[3] for bbox in bboxes) + padding)
-        viewport_width = max(bbox[2] - bbox[0] for bbox in bboxes) + padding * 2
-        viewport_height = max(1, shared_bottom - shared_top)
-        frames = []
-        for group, bbox in zip(groups, bboxes):
-            grouped = component_group_image(strip, group, padding=padding)
-            grouped_top = max(0, bbox[1] - padding)
-            viewport = Image.new(
-                "RGBA",
-                (viewport_width, viewport_height),
-                (0, 0, 0, 0),
-            )
-            left = (viewport_width - grouped.width) // 2
-            viewport.alpha_composite(grouped, (left, grouped_top - shared_top))
-            frames.append(fit_viewport_to_cell(viewport, cell_width, cell_height))
-        return frames
-
-    bbox = strip.getbbox()
-    if bbox is None:
-        return [
-            Image.new("RGBA", (cell_width, cell_height), (0, 0, 0, 0))
-            for _ in range(frame_count)
-        ]
-
-    shared_top = max(0, bbox[1] - padding)
-    shared_bottom = min(strip.height, bbox[3] + padding)
-    slot_width = strip.width / frame_count
+    bboxes = [component_bounds(group) for group in groups]
+    # Frames are row-major, and the grid rows sit at different heights in the
+    # strip, so each grid row keeps its own vertical band; only the scale is shared.
+    bands: list[list[int]] = []
+    for index, bbox in enumerate(bboxes):
+        row = index // grid_columns if grid_columns else 0
+        if len(bands) <= row:
+            bands.append([bbox[1], bbox[3]])
+        else:
+            bands[row][0] = min(bands[row][0], bbox[1])
+            bands[row][1] = max(bands[row][1], bbox[3])
+    viewport_width = max(bbox[2] - bbox[0] for bbox in bboxes) + padding * 2
+    viewport_height = max(band[1] - band[0] for band in bands) + padding * 2
     frames = []
-    for index in range(frame_count):
-        left = round(index * slot_width)
-        right = round((index + 1) * slot_width)
-        crop = strip.crop((left, shared_top, right, shared_bottom))
-        frames.append(fit_viewport_to_cell(crop, cell_width, cell_height))
+    for index, (group, bbox) in enumerate(zip(groups, bboxes)):
+        row = index // grid_columns if grid_columns else 0
+        band_bottom = bands[row][1]
+        grouped = component_group_image(strip, group, padding=padding)
+        grouped_top = max(0, bbox[1] - padding)
+        viewport = Image.new(
+            "RGBA",
+            (viewport_width, viewport_height),
+            (0, 0, 0, 0),
+        )
+        left = (viewport_width - grouped.width) // 2
+        top = viewport_height - (band_bottom + padding - grouped_top)
+        viewport.alpha_composite(grouped, (left, top))
+        frames.append(fit_viewport_to_cell(viewport, cell_width, cell_height))
     return frames
 
 
