@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { parsePersonaBlocks } from "./persona-text"
+import { parsePersonaBlocks, personaExcerpt } from "./persona-text"
 
 describe("parsePersonaBlocks", () => {
   it("把空行分隔的普通行合成段落", () => {
@@ -50,5 +50,20 @@ describe("parsePersonaBlocks", () => {
     expect(blocks).toEqual([
       { kind: "paragraph", text: "## 不是标题\n**不是加粗**" },
     ])
+  })
+})
+
+describe("personaExcerpt", () => {
+  it("跳过【小节】标题并去掉列表符号", () => {
+    expect(personaExcerpt("【身份】\n- 你是住在电脑里的桌宠\n其他内容")).toBe(
+      "你是住在电脑里的桌宠",
+    )
+  })
+
+  it("仅有标题时回退到第一行并按字符数截断", () => {
+    expect(personaExcerpt("【只有标题】")).toBe("【只有标题】")
+    expect(personaExcerpt("一二三四五六", 4)).toBe("一二三四…")
+    expect(personaExcerpt("   \n  ")).toBeNull()
+    expect(personaExcerpt(null)).toBeNull()
   })
 })

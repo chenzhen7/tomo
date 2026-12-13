@@ -1,10 +1,9 @@
 import * as React from "react"
 
-import { UserIcon } from "@hugeicons/core-free-icons"
+import { PencilEdit02Icon, UserIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { toast } from "sonner"
 
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { toastError } from "@/lib/backend"
+import { parsePersonaBlocks } from "@/lib/persona-text"
 import { cn } from "@/lib/utils"
 import { PERSONA_MAX_LENGTH } from "@/shared/chat"
 
@@ -35,16 +35,11 @@ export interface PersonaEditorApi {
 }
 
 /**
- * 角色人格：默认是一张文档卡片——标题行（状态 + 编辑）、正文、卡脚（字数 + 导入 / 清除）；
- * 角色详情页传 `framed={false}`，直接铺在页面上。没有人格时中间是居中空态；
- * 点「编辑」整块换成文本框，保存/取消就在底部，不再把保存栏钉到视口底部。
- * 展示态高度跟内容走，长人格才封顶滚动。
+ * 角色人格文档卡片：顶栏操作条（状态 / 字数 / 导入 / 清除 / 编辑）+ 正文阅读或编辑区。
  *
- * 编辑态必须填满可用高度（flex-1）而不是跟内容定高：文本框本身要高，容器矮时只能让
- * 文本框收缩并在内部滚动——否则它按最小高度撑出去，会盖到卡脚上。
- *
+ * 阅读态按 `parsePersonaBlocks` 排版（识别【小节】与行首列表，其余原样分段），
+ * 高度随内容自然延展、超长时在卡内滚动；编辑态填满可用高度（flex-1）并支持 Ctrl/Cmd+S 保存。
  * 两个入口（角色详情页 / 聊天窗口弹窗）共用这一份，落库仍是同一段整段保存。
- * 人格就是一段发给模型的提示词；空白等价于没有自定义人格，Prompt 回退内核提示词。
  */
 export function PersonaEditor({
   characterId,
@@ -60,7 +55,7 @@ export function PersonaEditor({
   /** 保存/导入/重置成功后回传最新人格（父页面同步本地视图） */
   onChange: (persona: string | null) => void
   api: PersonaEditorApi
-  /** 是否套文档卡片外框；角色详情页直接铺在页面上，不做卡片包裹 */
+  /** 弹窗内使用较紧凑的内边距；角色详情页传 false 以获得更舒展的阅读宽度与留白 */
   framed?: boolean
 }) {
   const [editing, setEditing] = React.useState(false)
@@ -137,36 +132,57 @@ export function PersonaEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       <article
         className={cn(
-          "flex max-h-full min-h-0 flex-col",
-          framed &&
-            "overflow-hidden rounded-2xl border border-border bg-card",
-          editing && "flex-1"
+          "flex max-h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-card",
+          editing && "flex-1",
         )}
       >
-        <header
-          className={cn(
-            "flex flex-none items-center gap-2.5",
-            framed ? "border-b border-border px-5 py-3.5" : "pb-3"
-          )}
-        >
+        <header className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-muted/20 px-5 py-3">
           <HugeiconsIcon
             icon={UserIcon}
             className="size-4 text-muted-foreground"
           />
           <h3 className="text-sm font-semibold">人格设定</h3>
-          <Badge variant="outline">
-            {persona === null ? "未设置" : "已启用"}
-          </Badge>
+          {persona === null ? (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+              使用默认内核
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-foreground">
+              <span className="size-1.5 rounded-full bg-[var(--stat-green)]" />
+              已自定义 · {persona.length.toLocaleString()} 字
+            </span>
+          )}
+
           {!editing && persona !== null && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={startEdit}
-              disabled={busy}
-            >
-              编辑
-            </Button>
+            <div className="ml-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={startImport}
+                disabled={busy}
+              >
+                导入角色卡
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => setConfirm("reset")}
+                disabled={busy}
+              >
+                清除
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="ml-1"
+                onClick={startEdit}
+                disabled={busy}
+              >
+                <HugeiconsIcon icon={PencilEdit02Icon} className="size-3.5" />
+                编辑
+              </Button>
+            </div>
           )}
         </header>
 
@@ -175,33 +191,42 @@ export function PersonaEditor({
             <div
               className={cn(
                 "flex min-h-0 flex-1 flex-col",
-                framed ? "px-4 pt-4" : "pt-1"
+                framed ? "px-5 pt-4" : "px-7 pt-5",
               )}
             >
-              {/* 文档内直接书写：不要 Textarea 的边框/底色，也不让它按内容撑高（长文要卡内滚动） */}
+              {/* 文档内直接书写：不让它按内容撑高，长文在卡内滚动 */}
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    (event.metaKey || event.ctrlKey) &&
+                    event.key.toLowerCase() === "s"
+                  ) {
+                    event.preventDefault()
+                    if (!busy && dirty) save()
+                  }
+                }}
                 placeholder={`例如：你是「${characterName}」，住在用户电脑里的角色。用短句说话，偶尔吐槽，但不要跳出角色解释设定。`}
                 aria-label="人格"
                 maxLength={PERSONA_MAX_LENGTH}
-                className={cn(
-                  "min-h-0 w-full flex-1 resize-none bg-transparent py-0 text-sm leading-[1.95] outline-none placeholder:text-muted-foreground",
-                  framed ? "px-2" : "px-0"
-                )}
+                className="min-h-0 w-full flex-1 resize-none bg-transparent py-0 text-sm leading-[1.95] outline-none placeholder:text-muted-foreground"
               />
             </div>
-            <footer
-              className={cn(
-                "flex flex-none items-center gap-3 border-t border-border",
-                framed ? "bg-muted/40 px-5 py-3" : "pt-3"
-              )}
-            >
-              <span className="text-xs text-muted-foreground">
-                {dirty ? "未保存" : "没有修改"}
+            <footer className="flex flex-none items-center gap-3 border-t border-border bg-muted/20 px-5 py-3">
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    dirty ? "bg-[var(--stat-warm)]" : "bg-muted-foreground/40",
+                  )}
+                />
+                {dirty ? "有未保存修改" : "没有修改"}
               </span>
               <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-                {draft.length} / {PERSONA_MAX_LENGTH}
+                {draft.length.toLocaleString()} /{" "}
+                {PERSONA_MAX_LENGTH.toLocaleString()}
               </span>
               <Button
                 variant="ghost"
@@ -217,15 +242,15 @@ export function PersonaEditor({
             </footer>
           </>
         ) : persona === null ? (
-          <div className="flex min-h-[380px] flex-1 flex-col items-center justify-center px-6 py-10 text-center">
-            <span className="mb-3.5 flex size-11 items-center justify-center rounded-xl border border-dashed border-border text-muted-foreground">
+          <div className="flex min-h-[340px] flex-1 flex-col items-center justify-center px-6 py-10 text-center">
+            <span className="mb-3.5 flex size-11 items-center justify-center rounded-xl border border-dashed border-border bg-muted/30 text-muted-foreground">
               <HugeiconsIcon icon={UserIcon} className="size-5" />
             </span>
             <p className="text-sm font-medium">还没有自定义人格</p>
-            <p className="mt-1 max-w-xs text-xs leading-5 text-muted-foreground">
-              不写时，聊天使用内置内核提示词回复。写一段话，决定它怎么说话、怎么理解你。
+            <p className="mt-1.5 max-w-sm text-xs leading-5 text-muted-foreground">
+              不写时，聊天使用内置内核提示词回复。写一段话或导入 CCv2/V3 角色卡，决定它怎么说话、怎么理解你。
             </p>
-            <div className="mt-4 flex gap-2">
+            <div className="mt-5 flex gap-2">
               <Button size="sm" onClick={startEdit} disabled={busy}>
                 写一段人格
               </Button>
@@ -244,41 +269,16 @@ export function PersonaEditor({
             <div
               className={cn(
                 "min-h-0 flex-1 overflow-y-auto",
-                framed ? "px-8 pt-7 pb-8" : "py-2"
+                framed ? "px-6 py-5" : "px-7 py-6",
               )}
             >
-              <p className="max-w-[64ch] text-sm leading-[1.95] whitespace-pre-wrap text-foreground/90">
-                {persona}
-              </p>
+              <PersonaReadingBody text={persona} />
             </div>
-            <footer
-              className={cn(
-                "flex flex-none items-center gap-3 border-t border-border",
-                framed ? "bg-muted/40 px-5 py-3" : "pt-3"
-              )}
-            >
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {persona.length} 字 · 保存后从下一条消息开始生效
+            <footer className="flex flex-none items-center justify-between gap-3 border-t border-border bg-muted/20 px-5 py-2.5 text-xs text-muted-foreground">
+              <span>保存后从下一条消息开始生效</span>
+              <span className="tabular-nums">
+                支持识别「【小节】」与列表排版
               </span>
-              <div className="ml-auto flex items-center gap-0.5">
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={startImport}
-                  disabled={busy}
-                >
-                  导入角色卡
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="text-muted-foreground hover:text-destructive"
-                  onClick={() => setConfirm("reset")}
-                  disabled={busy}
-                >
-                  清除
-                </Button>
-              </div>
             </footer>
           </>
         )}
@@ -309,6 +309,51 @@ export function PersonaEditor({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+/** 人格阅读排版：只识别【小节】与行首列表，其余按空行分段；不做 Markdown 渲染 */
+function PersonaReadingBody({ text }: { text: string }) {
+  const blocks = React.useMemo(() => parsePersonaBlocks(text), [text])
+  const firstHeading = blocks.findIndex((b) => b.kind === "heading")
+
+  return (
+    <div className="max-w-[66ch] text-sm leading-[1.9] text-foreground/85">
+      {blocks.map((block, i) => {
+        if (block.kind === "heading") {
+          return (
+            <h4
+              key={i}
+              className={cn(
+                "mb-2 flex items-center gap-2.5 text-[11.5px] font-semibold tracking-[0.1em] text-foreground",
+                i === firstHeading && i === 0 ? "mt-0" : "mt-6",
+              )}
+            >
+              <span className="h-px w-4 bg-foreground/25" />
+              {block.text}
+            </h4>
+          )
+        }
+        if (block.kind === "bullet") {
+          return (
+            <div key={i} className="flex gap-2.5 py-0.5">
+              <span
+                aria-hidden="true"
+                className="mt-0.5 text-muted-foreground select-none"
+              >
+                ·
+              </span>
+              <p className="min-w-0 whitespace-pre-wrap">{block.text}</p>
+            </div>
+          )
+        }
+        return (
+          <p key={i} className="mt-2.5 whitespace-pre-wrap first:mt-0">
+            {block.text}
+          </p>
+        )
+      })}
     </div>
   )
 }

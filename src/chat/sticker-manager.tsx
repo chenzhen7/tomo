@@ -128,9 +128,11 @@ export function StickerManagerBody({
       .catch(toastError("保存表情包频率"))
   }
 
+  const isPage = variant === "page"
+
   return (
     <>
-      {variant === "dialog" ? (
+      {variant === "dialog" && (
         <DialogHeader>
           <DialogTitle>表情包 · {characterName}</DialogTitle>
           <DialogDescription>
@@ -138,21 +140,22 @@ export function StickerManagerBody({
             5MB；表情包的名字很重要，模型会根据名字进行选图。
           </DialogDescription>
         </DialogHeader>
-      ) : (
-        <div className="shrink-0">
-          <div className="text-base font-semibold">表情包 · {characterName}</div>
-          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            支持 PNG / WebP / GIF，单张不超过 5MB；表情包的名字很重要，模型会根据名字进行选图。
-          </p>
-        </div>
       )}
 
       {characterId !== null && (
-        <div className="flex shrink-0 items-center justify-between gap-6 rounded-xl border border-border bg-card px-4 py-3">
+        <div
+          className={
+            isPage
+              ? "flex shrink-0 items-center justify-between gap-6 rounded-2xl border border-border bg-card px-4 py-3.5"
+              : "flex shrink-0 items-center justify-between gap-6 rounded-xl border border-border bg-card px-4 py-3"
+          }
+        >
           <div className="min-w-0">
             <div className="text-sm font-medium">发贴纸频率</div>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              这个角色在聊天里主动发贴纸的频率；关闭后就不会再主动发了。
+              {isPage
+                ? "控制聊天中主动发贴纸的频率；支持 PNG / WebP / GIF（≤ 5MB），模型按名字选图。"
+                : "这个角色在聊天里主动发贴纸的频率；关闭后就不会再主动发了。"}
             </p>
           </div>
           <Select
@@ -177,9 +180,14 @@ export function StickerManagerBody({
         </div>
       )}
 
-      {characterId !== null && (
-        <StickerPanel characterId={characterId} api={api} />
-      )}
+      {characterId !== null &&
+        (isPage ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-card p-4">
+            <StickerPanel characterId={characterId} api={api} />
+          </div>
+        ) : (
+          <StickerPanel characterId={characterId} api={api} />
+        ))}
     </>
   )
 }

@@ -218,18 +218,26 @@ export function MemoryPanelBody({
       : "编辑记忆"
     : `记忆 · ${characterName}`
 
+  const isPage = variant === "page"
+
   return (
     <>
         {variant === "dialog" ? (
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
-        ) : (
-          <div className="shrink-0 text-base font-semibold">{title}</div>
-        )}
+        ) : editing ? (
+          <div className="shrink-0 text-sm font-semibold">{title}</div>
+        ) : null}
 
         {editing ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1">
+          <div
+            className={
+              isPage
+                ? "flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-border bg-card p-5"
+                : "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-1"
+            }
+          >
             <div className="space-y-1.5">
               <Label htmlFor="memory-field-description">描述</Label>
               <Input
@@ -316,10 +324,16 @@ export function MemoryPanelBody({
           </div>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2">
+            <div
+              className={
+                isPage
+                  ? "flex shrink-0 items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3"
+                  : "flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2"
+              }
+            >
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span
-                  className={`size-1.5 rounded-full ${paused ? "bg-muted-foreground/50" : "bg-emerald-500"}`}
+                  className={`size-1.5 rounded-full ${paused ? "bg-muted-foreground/50" : "bg-[var(--stat-green)]"}`}
                 />
                 <span>
                   {paused
@@ -338,125 +352,151 @@ export function MemoryPanelBody({
               </label>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {loadError ? (
-                <div className="py-10 text-center text-sm text-destructive">
-                  {loadError}
-                </div>
-              ) : entries.length === 0 ? (
-                <div className="py-14 text-center text-sm text-muted-foreground">
-                  还没有记忆。模型会在聊天中主动写入，也可以手动新增。
-                </div>
-              ) : (
-                <>
-                  <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1.8fr)_84px_64px_112px] items-center gap-3 border-b border-border bg-popover px-3 py-2 text-[10px] tracking-wider text-muted-foreground uppercase">
-                    <span>记忆</span>
-                    <span>更新时间</span>
-                    <span className="text-right">状态</span>
-                    <span className="text-right">操作</span>
+            <div
+              className={
+                isPage
+                  ? "flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-card"
+                  : "flex min-h-0 flex-1 flex-col"
+              }
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {loadError ? (
+                  <div className="py-10 text-center text-sm text-destructive">
+                    {loadError}
                   </div>
-                  {sortedEntries.map((entry) => (
-                    <MemoryRow
-                      key={entry.id}
-                      entry={entry}
-                      busy={busy}
-                      confirming={confirming === entry.id}
-                      onEdit={() =>
-                        setEditing({
-                          id: entry.id,
-                          description: entry.description,
-                          content: entry.content,
-                          sourceSessionId: entry.sourceSessionId,
-                          sourceSessionTitle: entry.sourceSessionTitle,
-                          sourceExcerpt: entry.sourceExcerpt,
-                        })
-                      }
-                      onConfirm={() => setConfirming(entry.id)}
-                      onCancel={() => setConfirming(null)}
-                      onDelete={() => {
-                        if (currentId === null) return
-                        setConfirming(null)
-                        void run("删除记忆", () =>
-                          api.remove(currentId, entry.id),
-                        )
-                      }}
-                      onToggleStatus={() => {
-                        if (currentId === null) return
-                        void run(
-                          entry.status === "active" ? "停用记忆" : "启用记忆",
-                          () =>
-                            api.setStatus(
-                              currentId,
-                              entry.id,
-                              entry.status === "active" ? "archived" : "active",
-                            ),
-                        )
-                      }}
-                    />
-                  ))}
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
-              <div className="text-[10px] text-muted-foreground">
-                共 {entries.length} 条 · 启用 {activeEntries.length} 条
-              </div>
-              <div className="flex items-center gap-2">
-                {confirming === "clear" ? (
-                  <>
-                    <span className="text-xs text-muted-foreground">
-                      清空该角色的全部记忆？
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => setConfirming(null)}
-                    >
-                      取消
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      disabled={busy}
-                      onClick={() => {
-                        if (currentId === null) return
-                        setConfirming(null)
-                        void run("清空记忆", () => api.clear(currentId))
-                      }}
-                    >
-                      确认清空
-                    </Button>
-                  </>
+                ) : entries.length === 0 ? (
+                  <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+                    <p className="text-sm font-medium">还没有长期记忆</p>
+                    <p className="text-xs text-muted-foreground">
+                      模型会在聊天中主动写入，也可以手动新增。
+                    </p>
+                  </div>
                 ) : (
                   <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={busy || entries.length === 0}
-                      onClick={() => setConfirming("clear")}
+                    <div
+                      className={`sticky top-0 z-10 grid grid-cols-[minmax(0,1.8fr)_84px_64px_112px] items-center gap-3 border-b border-border py-2 text-[10px] tracking-wider text-muted-foreground uppercase ${
+                        isPage
+                          ? "bg-muted/40 px-4 backdrop-blur-sm"
+                          : "bg-popover px-3"
+                      }`}
                     >
-                      清空全部
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        setEditing({
-                          id: null,
-                          description: "",
-                          content: "",
-                          sourceSessionId: null,
-                          sourceSessionTitle: null,
-                          sourceExcerpt: null,
-                        })
-                      }
-                    >
-                      新增记忆
-                    </Button>
+                      <span>记忆</span>
+                      <span>更新时间</span>
+                      <span className="text-right">状态</span>
+                      <span className="text-right">操作</span>
+                    </div>
+                    {sortedEntries.map((entry) => (
+                      <MemoryRow
+                        key={entry.id}
+                        entry={entry}
+                        isPage={isPage}
+                        busy={busy}
+                        confirming={confirming === entry.id}
+                        onEdit={() =>
+                          setEditing({
+                            id: entry.id,
+                            description: entry.description,
+                            content: entry.content,
+                            sourceSessionId: entry.sourceSessionId,
+                            sourceSessionTitle: entry.sourceSessionTitle,
+                            sourceExcerpt: entry.sourceExcerpt,
+                          })
+                        }
+                        onConfirm={() => setConfirming(entry.id)}
+                        onCancel={() => setConfirming(null)}
+                        onDelete={() => {
+                          if (currentId === null) return
+                          setConfirming(null)
+                          void run("删除记忆", () =>
+                            api.remove(currentId, entry.id),
+                          )
+                        }}
+                        onToggleStatus={() => {
+                          if (currentId === null) return
+                          void run(
+                            entry.status === "active" ? "停用记忆" : "启用记忆",
+                            () =>
+                              api.setStatus(
+                                currentId,
+                                entry.id,
+                                entry.status === "active"
+                                  ? "archived"
+                                  : "active",
+                              ),
+                          )
+                        }}
+                      />
+                    ))}
                   </>
                 )}
+              </div>
+
+              <div
+                className={
+                  isPage
+                    ? "flex shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/20 px-4 py-3"
+                    : "flex items-center justify-between gap-2 border-t border-border pt-3"
+                }
+              >
+                <div className="text-xs text-muted-foreground tabular-nums">
+                  共 {entries.length} 条 · 启用 {activeEntries.length} 条
+                </div>
+                <div className="flex items-center gap-2">
+                  {confirming === "clear" ? (
+                    <>
+                      <span className="text-xs text-muted-foreground">
+                        清空该角色的全部记忆？
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => setConfirming(null)}
+                      >
+                        取消
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={busy}
+                        onClick={() => {
+                          if (currentId === null) return
+                          setConfirming(null)
+                          void run("清空记忆", () => api.clear(currentId))
+                        }}
+                      >
+                        确认清空
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || entries.length === 0}
+                        onClick={() => setConfirming("clear")}
+                      >
+                        清空全部
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          setEditing({
+                            id: null,
+                            description: "",
+                            content: "",
+                            sourceSessionId: null,
+                            sourceSessionTitle: null,
+                            sourceExcerpt: null,
+                          })
+                        }
+                      >
+                        新增记忆
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </>
@@ -467,6 +507,7 @@ export function MemoryPanelBody({
 
 function MemoryRow({
   entry,
+  isPage,
   busy,
   confirming,
   onEdit,
@@ -476,6 +517,7 @@ function MemoryRow({
   onToggleStatus,
 }: {
   entry: MemoryEntryView
+  isPage: boolean
   busy: boolean
   confirming: boolean
   onEdit: () => void
@@ -486,7 +528,11 @@ function MemoryRow({
 }) {
   const archived = entry.status === "archived"
   return (
-    <div className="grid grid-cols-[minmax(0,1.8fr)_84px_64px_112px] items-center gap-3 border-b border-border/60 px-3 py-2.5 text-xs hover:bg-muted/30">
+    <div
+      className={`grid grid-cols-[minmax(0,1.8fr)_84px_64px_112px] items-center gap-3 border-b border-border/60 py-2.5 text-xs hover:bg-muted/30 ${
+        isPage ? "px-4" : "px-3"
+      }`}
+    >
       <div className={`min-w-0 ${archived ? "opacity-60" : ""}`}>
         <div className="truncate text-[13px] font-medium">
           {entry.description}

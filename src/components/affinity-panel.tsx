@@ -82,21 +82,22 @@ export function AffinityPanelBody({
   }
 
   const achievedCount = view.milestones.filter(
-    (m) => m.achievedAt !== null
+    (m) => m.achievedAt !== null,
   ).length
-  const nextStage = AFFINITY_STAGES[AFFINITY_STAGES.indexOf(view.stage) + 1]
+  const currentStageIndex = AFFINITY_STAGES.indexOf(view.stage)
+  const nextStage = AFFINITY_STAGES[currentStageIndex + 1]
 
   return (
     <div className="@container space-y-6">
-      <section className="overflow-hidden rounded-2xl border bg-card">
-        <div className="space-y-5 bg-linear-to-br from-stat-rose/10 via-card to-card p-5 @lg:p-6">
+      <section className="overflow-hidden rounded-2xl border border-border bg-card">
+        <div className="space-y-5 p-5 @lg:p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-3.5">
               <div className="relative shrink-0">
                 <PetPreview
                   sheetUrl={sheetUrl}
                   name={characterName}
-                  className="size-14 rounded-2xl border bg-card p-1 text-xl"
+                  className="size-13 rounded-2xl border bg-muted/30 p-1 text-lg"
                 />
                 <span
                   aria-hidden="true"
@@ -107,12 +108,12 @@ export function AffinityPanelBody({
               </div>
               <div className="min-w-0">
                 <p
-                  className="truncate text-sm text-muted-foreground"
+                  className="truncate text-xs text-muted-foreground"
                   title={characterName}
                 >
-                  与 {characterName} 的关系
+                  与 {characterName} 的关系阶段
                 </p>
-                <h2 className="mt-1 text-2xl leading-tight font-semibold tracking-tight">
+                <h2 className="mt-0.5 text-2xl leading-tight font-semibold tracking-tight">
                   {AFFINITY_STAGE_META[view.stage].label}
                 </h2>
               </div>
@@ -144,14 +145,55 @@ export function AffinityPanelBody({
               aria-valuenow={view.progressPercent}
               aria-valuemin={0}
               aria-valuemax={100}
-              className="h-1.5 overflow-hidden rounded-full bg-stat-rose/15"
+              className="h-1.5 overflow-hidden rounded-full bg-muted"
             >
               <div
-                className="h-full rounded-full bg-stat-rose"
+                className="h-full rounded-full bg-stat-rose transition-[width] duration-300"
                 style={{ width: `${view.progressPercent}%` }}
               />
             </div>
           </div>
+
+          {/* 6 阶段路线刻度：清晰呈现当前在关系曲线中的位置 */}
+          <ol
+            aria-label="关系阶段路线"
+            className="grid grid-cols-6 gap-1.5 pt-1"
+          >
+            {AFFINITY_STAGES.map((stage, index) => {
+              const reached = index <= currentStageIndex
+              const current = index === currentStageIndex
+              const meta = AFFINITY_STAGE_META[stage]
+              return (
+                <li
+                  key={stage}
+                  className={cn(
+                    "rounded-xl border px-2.5 py-2 text-center transition-colors",
+                    current
+                      ? "border-foreground/30 bg-muted/60"
+                      : reached
+                        ? "border-border bg-background"
+                        : "border-border/60 bg-muted/20 opacity-60",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-xs",
+                      current
+                        ? "font-semibold text-foreground"
+                        : reached
+                          ? "font-medium text-foreground/85"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    {meta.label}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-muted-foreground tabular-nums">
+                    {meta.threshold}
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
         </div>
 
         <dl className="grid grid-cols-2 divide-x border-t bg-muted/20 py-3">

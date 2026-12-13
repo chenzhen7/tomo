@@ -5,12 +5,16 @@ import {
   Alert02Icon,
   ArrowLeft01Icon,
   CatIcon,
+  Chat01Icon,
+  CheckmarkCircle01Icon,
   CheckmarkCircle02Icon,
   FolderOpenIcon,
   HeartIcon,
   InformationCircleIcon,
   MusicNote01Icon,
+  PencilEdit02Icon,
   StickerIcon,
+  StopCircleIcon,
   Upload04Icon,
   UserIcon,
   VolumeHighIcon,
@@ -33,7 +37,7 @@ import {
   type PersonaEditorApi,
 } from "@/components/persona-editor"
 import { PetPanel } from "@/components/pet-panel"
-import { Badge } from "@/components/ui/badge"
+import { PetPreview } from "@/components/pet-preview"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -55,10 +59,16 @@ import {
   characterStickerApi,
   characterVoiceApi,
 } from "@/lib/character-chat-settings"
+import { personaExcerpt } from "@/lib/persona-text"
 import { useCurrentAgent } from "@/lib/tomo-store"
 import { usePetSheet } from "@/lib/use-pet-sheet"
 import { cn } from "@/lib/utils"
 import {
+  AFFINITY_STAGE_META,
+  type AffinityPanelView,
+} from "@/shared/affinity"
+import {
+  VOICE_EVENTS,
   missingVoiceEvents,
   type AudioBinding,
   type BindingsView,
@@ -76,6 +86,12 @@ type DetailTab =
   | "audio"
   | "affinity"
 
+interface TabDef {
+  key: DetailTab
+  label: string
+  icon: IconSvgElement
+}
+
 /** 管理窗口的 PersonaEditor 适配器：把 BindingsView 收成人格读写 */
 const personaApi: PersonaEditorApi = {
   setPersona: async (characterId, persona) =>
@@ -84,23 +100,20 @@ const personaApi: PersonaEditorApi = {
     (await backend().importCharacterCard(characterId))?.persona ?? null,
 }
 
-/**
- * 三栏的选项卡配置。`satisfies` 收窄 key 与 icon 的类型——key 写错（不在 DetailTab 里）
- * 或图标选错（不是 HugeiconsIcon 收的那种图）都会编译报错，不至于出现一个点不动的死标签。
- */
-const DETAIL_TABS = [
+/** 左侧组：可随角色包导出的核心资产 */
+const ASSET_TABS = [
   { key: "pet", label: "宠物形象", icon: CatIcon },
   { key: "persona", label: "人格", icon: UserIcon },
   { key: "audio", label: "事件与音频", icon: MusicNote01Icon },
+] as const satisfies readonly TabDef[]
+
+/** 右侧组：本机聊天互动与关系养成 */
+const INTERACTION_TABS = [
+  { key: "affinity", label: "关系", icon: HeartIcon },
   { key: "memory", label: "记忆", icon: AiBrain01Icon },
   { key: "stickers", label: "表情包", icon: StickerIcon },
   { key: "voice", label: "语音", icon: VolumeHighIcon },
-  { key: "affinity", label: "关系", icon: HeartIcon },
-] as const satisfies readonly {
-  key: DetailTab
-  label: string
-  icon: IconSvgElement
-}[]
+] as const satisfies readonly TabDef[]
 
 /** 导出前置检查的一项（导出要求身体 + 8 个事件各至少一条音频，缺哪件都要说清并给出出路） */
 interface ExportCheck {
@@ -113,16 +126,14 @@ interface ExportCheck {
 }
 
 /**
- * 角色详情页（角色管理页「编辑」钻取进入，不在侧边栏）。
+ * 角色详情页（角色管理页「角色详情」钻取进入，不在侧边栏）。
  *
- * 七栏：**宠物形象**（默认）、**人格**、**事件与音频**、**记忆**、**表情包**、
- * **语音**与**关系**。记忆 / 表情包 / 语音复用聊天窗口的面板（切 tab 重新挂载即刷新），
- * 与聊天顶栏构成同一份配置的两个入口；关系栏展示亲密度累计与里程碑。
+ * 顶部由面包屑工具栏、常驻角色档案 Hero（动态形象 / 名称与人设摘要 / 状态概览 /
+ * 启用与聊天快捷操作）以及分组导航栏构成：角色资产（宠物形象 / 人格 / 事件与音频）
+ * 与本机互动（关系 / 记忆 / 表情包 / 语音）以细分隔线区隔。
  *
- * 顶栏是这一页唯一的操作台：返回 + 角色名（点击行内重命名）+ 使用中徽章 +
- * **导出**（全应用唯一入口，决策 25）+ 打开角色文件夹。导出先弹面板说明包内只有
- * 人格 / 形象 / 固定事件音频，并列出前置检查；齐备后用户确认才走系统保存对话框。
- * 前置检查在渲染进程就能算完（绑定在手上、hasBody 在角色上），不需要新 IPC。
+ * 导出先弹面板说明包内只有人格 / 形象 / 固定事件音频，并列出前置检查；齐备后用户确认
+ * 才走系统保存对话框。前置检查在渲染进程就能算完，不需要新 IPC。
  */
 export function CharacterDetailPage({
   characterId,
@@ -135,6 +146,8 @@ export function CharacterDetailPage({
   onOpenSettings: (section: SettingsSectionKey) => void
 }) {
   const [view, setView] = React.useState<BindingsView | null>(null)
+  /** 关系概览：供 Hero 展示阶段与分值；失败只记录日志，不阻断页面主体 */
+  const [affinity, setAffinity] = React.useState<AffinityPanelView | null>(null)
   /** 加载完成但角色不存在（区分于「还在加载」） */
   const [notFound, setNotFound] = React.useState(false)
   /** 行内重命名：非 null 表示编辑中（值为输入框内容） */
@@ -145,11 +158,13 @@ export function CharacterDetailPage({
   /** 「添加宠物」弹窗（两条来源）；写入期间 busy，锁住列表避免连点两只 */
   const [addPetOpen, setAddPetOpen] = React.useState(false)
   const [bodyBusy, setBodyBusy] = React.useState(false)
+  /** 启用/停用或打开聊天进行中 */
+  const [actionBusy, setActionBusy] = React.useState(false)
   // 角色全局，但事件可达性/提示仍按当前 Agent 展示（切 Agent 后自动重算）
   const currentAgent = useCurrentAgent()
 
   /**
-   * 图集解码结果，供导出前置检查判「这张图集能不能渲染」。
+   * 图集解码结果，供 Hero 异常提示与导出前置检查判「这张图集能不能渲染」。
    *
    * 必须在下面两个提前 return **之前**调用（hook 不能有条件）。`PetPanel` 里也有一份
    * 同样的调用——不重复解码：`loadPetSheet` 按「形状 + URL」缓存同一个 promise。
@@ -172,10 +187,33 @@ export function CharacterDetailPage({
         else setView(v)
       })
       .catch(toastError("加载角色详情"))
+    void characterAffinityApi
+      .view(characterId)
+      .then((next) => {
+        if (!cancelled) setAffinity(next)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          console.error("[character-detail] 加载关系概览失败:", err)
+        }
+      })
     return () => {
       cancelled = true
     }
   }, [characterId])
+
+  // 托盘/桌宠右键可能从外部启停当前角色：同步 Hero 的使用中徽章与按钮状态
+  React.useEffect(
+    () =>
+      backend().onCharactersChanged((chars) => {
+        setView((cur) => {
+          if (!cur) return cur
+          const nextActive = chars.activeId === cur.character.id
+          return cur.active === nextActive ? cur : { ...cur, active: nextActive }
+        })
+      }),
+    [],
+  )
 
   // 人格可能在聊天窗口被改过：切入人格栏时重拉一次，不订阅跨窗口改动
   React.useEffect(() => {
@@ -192,20 +230,44 @@ export function CharacterDetailPage({
     }
   }, [tab, characterId])
 
-  // 「AI 模式」缺音色时会跳去聊天窗口配置：回到本页时重拉，
-  // 否则卡片还停在「未配置」。只在音频栏订阅，人格草稿不受影响。
+  // 切入关系栏时同步刷新 Hero 概览，避免与下方详情脱节
+  React.useEffect(() => {
+    if (tab !== "affinity") return
+    let cancelled = false
+    void characterAffinityApi
+      .view(characterId)
+      .then((next) => {
+        if (!cancelled) setAffinity(next)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          console.error("[character-detail] 刷新关系概览失败:", err)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tab, characterId])
+
+  // 音色可能在语音栏或聊天窗口被改过：回到事件与音频栏或窗口重新聚焦时重拉，
+  // 否则 AI 模式缺配置提示会停在旧状态。
   React.useEffect(() => {
     if (tab !== "audio") return
+    let cancelled = false
     const refresh = () => {
       void backend()
         .getBindingsView(characterId)
         .then((v) => {
-          if (v !== null) setView(v)
+          if (!cancelled && v !== null) setView(v)
         })
         .catch(toastError("刷新事件配置"))
     }
+    refresh()
     window.addEventListener("focus", refresh)
-    return () => window.removeEventListener("focus", refresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener("focus", refresh)
+    }
   }, [tab, characterId])
 
   // 角色不存在：页面内空态 + 返回链接
@@ -231,6 +293,11 @@ export function CharacterDetailPage({
   const character = view.character
   const agent = currentAgent
   const missingAudio = view.bindings.filter((b) => b.missing).length
+  const missingEvents = missingVoiceEvents(view.bindings.map((b) => b.event))
+  const boundEventCount = VOICE_EVENTS.length - missingEvents.length
+  const petBroken = character.hasBody && petSheet.error !== null
+  const eventAiBroken = view.eventAi.enabled && view.eventAi.missing.length > 0
+  const excerpt = personaExcerpt(view.persona)
 
   /** 提交行内重命名；空名字或未变化直接退出编辑，不调后端 */
   const commitRename = () => {
@@ -251,6 +318,33 @@ export function CharacterDetailPage({
         )
       })
       .catch(toastError("重命名角色"))
+  }
+
+  const toggleActive = () => {
+    setActionBusy(true)
+    const activating = !view.active
+    void backend()
+      .activateCharacter(activating ? character.id : null)
+      .then((v) => {
+        setView((cur) =>
+          cur && { ...cur, active: v.activeId === cur.character.id },
+        )
+        if (activating && currentAgent === "codex") {
+          toast(
+            "已写入 ~/.codex/hooks.json。Codex 首次使用需信任 hook：在 Codex CLI 运行 /hooks 并信任 tomo 转发器。",
+          )
+        }
+      })
+      .catch(toastError(activating ? "启用角色" : "停用角色"))
+      .finally(() => setActionBusy(false))
+  }
+
+  const openChat = () => {
+    setActionBusy(true)
+    void backend()
+      .openChat(character.id)
+      .catch(toastError("打开聊天"))
+      .finally(() => setActionBusy(false))
   }
 
   /**
@@ -305,9 +399,6 @@ export function CharacterDetailPage({
    * 后者只有渲染进程知道——主进程与 skill 都不解码图片，「几何的唯一裁判是渲染器」
    * 是既有决策。所以导出的身体门槛落在这一页，`CharacterArchiveService` 只判身体文件
    * 在不在（与导入侧同一宽松度，不重复判一次几何）。
-   *
-   * 没有身体时 `petSheet` 既不是「加载中」也不是「坏图」（压根没东西可加载），
-   * 所以先按 `hasBody` 分开，再把加载中的中间态单独说清——三种状态各有各的话。
    */
   const bodyCheck = (): { ok: boolean; detail: string } => {
     if (!character.hasBody) return { ok: false, detail: "还没有宠物，不能导出分享" }
@@ -321,8 +412,6 @@ export function CharacterDetailPage({
    * `missingVoiceEvents`），身体那件比它严——几何只有渲染进程判得了。
    */
   const buildChecks = (): ExportCheck[] => {
-    // 语音那一件不是一个数：8 个可绑事件要各配一条，缺哪些得逐个点名
-    const missingEvents = missingVoiceEvents(view.bindings.map((b) => b.event))
     const body = bodyCheck()
     const checks: ExportCheck[] = [
       {
@@ -368,49 +457,77 @@ export function CharacterDetailPage({
       .catch(toastError("导出角色"))
   }
 
-  /**
-   * 点导出：先弹面板说明包内只有人格 / 形象 / 固定事件音频，
-   * 顺带列出前置检查；齐备后再由用户确认走系统保存对话框。
-   */
   const startExport = () => setExportChecks(buildChecks())
   const allChecksOk = exportChecks?.every((c) => c.ok) ?? false
 
+  const renderTabButton = ({ key, label, icon }: TabDef) => {
+    const active = tab === key
+    return (
+      <button
+        key={key}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        onClick={() => setTab(key)}
+        className={cn(
+          "relative flex shrink-0 items-center gap-1.5 px-2.5 py-2.5 text-[13px] transition-colors outline-none focus-visible:text-foreground",
+          active
+            ? "font-medium text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-foreground"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <HugeiconsIcon icon={icon} className="size-3.5 shrink-0" />
+        <span>{label}</span>
+        {key === "pet" && (!character.hasBody || petBroken) && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "size-1.5 rounded-full",
+              petBroken ? "bg-destructive" : "bg-muted-foreground/50",
+            )}
+          />
+        )}
+        {key === "audio" && (
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.25 text-[10px] leading-tight tabular-nums",
+              eventAiBroken || (!view.eventAi.enabled && missingAudio > 0)
+                ? "bg-destructive/12 text-destructive"
+                : active
+                  ? "bg-foreground/10 text-foreground"
+                  : "bg-muted text-muted-foreground",
+            )}
+          >
+            {view.eventAi.enabled
+              ? "AI"
+              : `${boundEventCount}/${VOICE_EVENTS.length}`}
+          </span>
+        )}
+      </button>
+    )
+  }
+
   return (
-    <div className="flex h-full flex-col" key={characterId}>
-      {/* 顶部栏常驻（内容区各自滚动），样式与全局标题栏统一（h-14）：返回 + 角色名（点击行内重命名）+ 操作 */}
+    <div className="flex h-full flex-col bg-background" key={characterId}>
+      {/* 常驻头部：顶栏面包屑 + 角色档案 Hero + 分组导航 */}
       <div className="shrink-0 border-b border-border bg-background">
-        <div className="flex h-14 items-center gap-3 px-6">
-          <Button variant="ghost" size="sm" onClick={onBack}>
-            <HugeiconsIcon icon={ArrowLeft01Icon} className="size-4" />
+        <div className="flex h-11 items-center gap-2 border-b border-border/60 px-6">
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={onBack}
+            className="-ml-2 text-muted-foreground hover:text-foreground"
+          >
+            <HugeiconsIcon icon={ArrowLeft01Icon} className="size-3.5" />
             角色管理
           </Button>
-          {editingName === null ? (
-            <button
-              type="button"
-              title="点击重命名"
-              onClick={() => setEditingName(character.name)}
-              className="min-w-0 truncate rounded-md px-1 text-base font-semibold transition-colors hover:bg-muted"
-            >
-              {character.name}
-            </button>
-          ) : (
-            <input
-              // 仅编辑期挂载，挂载即聚焦并全选
-              ref={(el) => el?.select()}
-              value={editingName}
-              onChange={(e) => setEditingName(e.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") commitRename()
-                if (e.key === "Escape") setEditingName(null)
-              }}
-              className="min-w-0 flex-1 rounded-md border border-border bg-background px-1 text-base font-semibold outline-none focus:border-foreground/40"
-            />
-          )}
-          {view.active && <Badge>使用中</Badge>}
+          <span className="text-xs text-muted-foreground/50">/</span>
+          <span className="min-w-0 truncate text-xs text-muted-foreground">
+            {character.name}
+          </span>
           <div className="ml-auto flex items-center gap-1">
-            <Button variant="outline" size="sm" onClick={startExport}>
-              <HugeiconsIcon icon={Upload04Icon} className="size-4" />
+            <Button variant="outline" size="xs" onClick={startExport}>
+              <HugeiconsIcon icon={Upload04Icon} className="size-3.5" />
               导出角色包
             </Button>
             <Tooltip>
@@ -418,7 +535,7 @@ export function CharacterDetailPage({
                 render={
                   <Button
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-xs"
                     onClick={() =>
                       void backend()
                         .openCharacterFolder(character.id)
@@ -427,36 +544,210 @@ export function CharacterDetailPage({
                   />
                 }
               >
-                <HugeiconsIcon icon={FolderOpenIcon} className="size-4" />
+                <HugeiconsIcon icon={FolderOpenIcon} className="size-3.5" />
               </TooltipTrigger>
               <TooltipContent>打开角色文件夹</TooltipContent>
             </Tooltip>
           </div>
         </div>
-        {/* 切栏不重挂页面；唯有人格栏在切入时重拉——聊天窗口也能改它 */}
-        <div className="flex gap-4 px-6">
-          {DETAIL_TABS.map(({ key, label, icon }) => (
+
+        {/* 角色档案 Hero：纯中性层次（无氛围色），保证切栏时角色形象与核心状态始终在场 */}
+        <div className="border-b border-border/60 bg-muted/20">
+          <div className="mx-auto flex w-full max-w-4xl items-center gap-4 px-6 py-4">
             <button
-              key={key}
               type="button"
-              onClick={() => setTab(key)}
+              title={
+                !character.hasBody
+                  ? "点击添加宠物"
+                  : petBroken
+                    ? "图集异常，点击更换宠物"
+                    : "查看宠物形象"
+              }
+              onClick={() => {
+                if (!character.hasBody || petBroken) setAddPetOpen(true)
+                else setTab("pet")
+              }}
               className={cn(
-                "flex items-center gap-1.5 border-b-2 px-1 pb-2.5 text-sm transition-colors",
-                tab === key
-                  ? "border-foreground font-medium text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
+                "group/avatar relative flex size-16 shrink-0 items-end justify-center overflow-hidden rounded-2xl border bg-card transition-colors",
+                petBroken
+                  ? "border-destructive/50"
+                  : !character.hasBody
+                    ? "border-dashed border-border hover:border-foreground/30"
+                    : "border-border hover:border-foreground/25",
               )}
             >
-              <HugeiconsIcon icon={icon} className="size-4" />
-              {label}
+              <PetPreview
+                sheetUrl={character.petSheetUrl}
+                name={character.name}
+                animate={character.hasBody && !petBroken}
+                className={
+                  character.hasBody && !petBroken
+                    ? "mb-1 h-14 w-[52px]"
+                    : "my-auto size-10 text-sm"
+                }
+              />
+              {petBroken ? (
+                <span
+                  aria-label="图集异常"
+                  className="absolute right-1.5 bottom-1.5 size-2 rounded-full bg-destructive ring-2 ring-card"
+                />
+              ) : view.active ? (
+                <span
+                  aria-label="使用中"
+                  className="absolute right-1.5 bottom-1.5 size-2 rounded-full bg-[var(--stat-green)] ring-2 ring-card"
+                />
+              ) : null}
             </button>
-          ))}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                {editingName === null ? (
+                  <button
+                    type="button"
+                    title="点击重命名"
+                    onClick={() => setEditingName(character.name)}
+                    className="group/name flex min-w-0 items-center gap-1.5 rounded-md px-1 -ml-1 text-left text-lg leading-tight font-semibold tracking-tight transition-colors hover:bg-muted"
+                  >
+                    <span className="truncate">{character.name}</span>
+                    <HugeiconsIcon
+                      icon={PencilEdit02Icon}
+                      className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/name:opacity-100"
+                    />
+                  </button>
+                ) : (
+                  <input
+                    // 仅编辑期挂载，挂载即聚焦并全选
+                    ref={(el) => el?.select()}
+                    value={editingName}
+                    onChange={(e) => setEditingName(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") commitRename()
+                      if (e.key === "Escape") setEditingName(null)
+                    }}
+                    className="min-w-0 flex-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-lg leading-tight font-semibold outline-none focus:border-foreground/40"
+                  />
+                )}
+                {view.active ? (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground">
+                    <span className="size-1.5 rounded-full bg-[var(--stat-green)]" />
+                    使用中
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                    未启用
+                  </span>
+                )}
+              </div>
+
+              {excerpt ? (
+                <p
+                  className="mt-1 truncate text-xs text-muted-foreground"
+                  title={excerpt}
+                >
+                  {excerpt}
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setTab("persona")}
+                  className="mt-1 block truncate text-xs text-muted-foreground/80 underline-offset-2 transition-colors hover:text-foreground hover:underline"
+                >
+                  还没有写人设 · 使用内置默认提示词
+                </button>
+              )}
+
+              <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                <MetaLink
+                  danger={petBroken}
+                  onClick={() => setTab("pet")}
+                >
+                  {petBroken
+                    ? "图集异常"
+                    : character.hasBody
+                      ? "宠物已就绪"
+                      : "未配宠物"}
+                </MetaLink>
+                <MetaDot />
+                <MetaLink
+                  danger={
+                    eventAiBroken || (!view.eventAi.enabled && missingAudio > 0)
+                  }
+                  onClick={() => setTab("audio")}
+                >
+                  {view.eventAi.enabled
+                    ? eventAiBroken
+                      ? "AI 语音缺配置"
+                      : "AI 事件语音"
+                    : missingAudio > 0
+                      ? `事件音频 ${boundEventCount}/${VOICE_EVENTS.length}（${missingAudio} 缺失）`
+                      : `事件音频 ${boundEventCount}/${VOICE_EVENTS.length}`}
+                </MetaLink>
+                <MetaDot />
+                <MetaLink onClick={() => setTab("persona")}>
+                  {view.persona
+                    ? `人格 ${view.persona.length.toLocaleString()} 字`
+                    : "默认人格"}
+                </MetaLink>
+                {affinity && (
+                  <>
+                    <MetaDot />
+                    <MetaLink onClick={() => setTab("affinity")}>
+                      {AFFINITY_STAGE_META[affinity.stage].label} ·{" "}
+                      {affinity.score} 分
+                    </MetaLink>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                variant={view.active ? "outline" : "default"}
+                size="sm"
+                disabled={actionBusy}
+                onClick={toggleActive}
+              >
+                <HugeiconsIcon
+                  icon={view.active ? StopCircleIcon : CheckmarkCircle01Icon}
+                  className={cn(
+                    "size-4",
+                    view.active && "text-[var(--stat-rose)]",
+                  )}
+                />
+                {view.active ? "停用" : "启用"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={actionBusy}
+                onClick={openChat}
+              >
+                <HugeiconsIcon icon={Chat01Icon} className="size-4" />
+                聊天
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* 分组导航：角色资产 | 本机互动与养成 */}
+        <div
+          role="tablist"
+          aria-label="角色详情分区"
+          className="mx-auto flex w-full max-w-4xl items-center gap-0.5 overflow-x-auto px-6"
+        >
+          {ASSET_TABS.map(renderTabButton)}
+          <span
+            aria-hidden="true"
+            className="mx-1.5 h-4 w-px shrink-0 bg-border"
+          />
+          {INTERACTION_TABS.map(renderTabButton)}
         </div>
       </div>
 
-      {/* 人格栏是一张文档卡片：展示态高度跟内容走、长文卡内滚动，编辑态填满可用高度（见 PersonaEditor） */}
+      {/* 人格栏：阅读态排版清晰、编辑态填满可用高度（见 PersonaEditor） */}
       {tab === "persona" ? (
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col px-6 py-6">
+        <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-6 py-6">
           <PersonaEditor
             characterId={character.id}
             characterName={character.name}
@@ -470,7 +761,7 @@ export function CharacterDetailPage({
         </div>
       ) : tab === "memory" || tab === "stickers" || tab === "voice" ? (
         /* 与聊天窗口共用同一批面板：切 tab 重新挂载即重新拉取，不做跨窗口同步 */
-        <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-5 px-6 py-6">
+        <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-5 px-6 py-6">
           {tab === "memory" && (
             <MemoryPanelBody
               variant="page"
@@ -498,7 +789,7 @@ export function CharacterDetailPage({
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-6 py-6">
             {tab === "pet" ? (
               <PetPanel
                 character={character}
@@ -517,28 +808,25 @@ export function CharacterDetailPage({
                 <EventVoiceMode
                   characterId={character.id}
                   characterName={character.name}
+                  agent={agent}
+                  bindings={view.bindings}
                   eventAi={view.eventAi}
                   onChange={(next) => setView(next)}
                   onOpenSettings={onOpenSettings}
+                  onOpenVoiceTab={() => setTab("voice")}
                 />
                 {view.eventAi.enabled ? (
-                  <>
-                    {/* AI 模式没有绑定列表可看：用概念动效说明这轮在发生什么 */}
-                    <AiModeConcept
-                      characterName={character.name}
-                      voiceLabel={view.eventAi.voiceLabel}
-                    />
-                    
-                  </>
+                  <AiModeConcept
+                    characterName={character.name}
+                    voiceLabel={view.eventAi.voiceLabel}
+                  />
                 ) : (
-                  <>
-                    <EventBindingList
-                      characterId={character.id}
-                      agent={agent}
-                      bindings={view.bindings}
-                      onBindingsChange={setBindings}
-                    />
-                  </>
+                  <EventBindingList
+                    characterId={character.id}
+                    agent={agent}
+                    bindings={view.bindings}
+                    onBindingsChange={setBindings}
+                  />
                 )}
               </>
             )}
@@ -642,5 +930,38 @@ export function CharacterDetailPage({
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+function MetaLink({
+  danger = false,
+  onClick,
+  children,
+}: {
+  danger?: boolean
+  onClick: () => void
+  children: React.ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "tabular-nums transition-colors hover:underline hover:underline-offset-2",
+        danger
+          ? "font-medium text-destructive"
+          : "hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  )
+}
+
+function MetaDot() {
+  return (
+    <span aria-hidden="true" className="text-muted-foreground/40 select-none">
+      ·
+    </span>
   )
 }

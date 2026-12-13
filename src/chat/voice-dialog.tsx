@@ -237,264 +237,285 @@ export function VoiceSettingsBody({
     ? `${TTS_VENDOR_PRESETS[selectedEntry.vendor].label} · ${selectedEntry.model}`
     : ""
 
+  const isPage = variant === "page"
+  const canSave =
+    !saving &&
+    characterId !== null &&
+    setup !== null &&
+    setup.entries.length > 0 &&
+    Boolean(entryId) &&
+    Boolean(voiceId.trim())
+
+  const modelAndVoiceFields = setup && (
+    setup.entries.length === 0 ? (
+      <div className="rounded-xl border border-border bg-muted/30 px-4 py-5 text-sm">
+        <p className="font-medium">还没有语音模型</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          先在设置页「文字转语音」添加 Fish Audio / ElevenLabs
+          之一，再回来为本角色选择音色。
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          onClick={() => {
+            void api.openSettings("tts")
+          }}
+        >
+          <HugeiconsIcon
+            icon={VolumeHighIcon}
+            className="size-4"
+            data-icon="inline-start"
+          />
+          去设置页添加语音模型
+        </Button>
+      </div>
+    ) : (
+      <>
+        <div className="flex flex-col gap-1.5">
+          <Label>语音模型</Label>
+          <Select
+            items={setup.entries.map((entry) => ({
+              value: entry.id,
+              label: entry.label,
+            }))}
+            value={entryId}
+            onValueChange={(value) => {
+              if (!value) return
+              if (value === MANAGE_TTS_MODELS) {
+                void api.openSettings("tts")
+                return
+              }
+              setEntryId(value)
+              setVoiceId("")
+              setVoiceLabel(undefined)
+              setPickerOpen(false)
+            }}
+          >
+            <SelectTrigger aria-label="语音模型">
+              <SelectValue>
+                {(value: string | null) => {
+                  const selected = setup.entries.find(
+                    (entry) => entry.id === value,
+                  )
+                  if (!selected) return null
+                  return (
+                    <>
+                      <VendorIcon
+                        vendor={selected.vendor}
+                        className="size-3.5"
+                      />
+                      {selected.label}
+                    </>
+                  )
+                }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {setup.entries.map((entry) => (
+                <SelectItem key={entry.id} value={entry.id}>
+                  <VendorIcon vendor={entry.vendor} className="size-3.5" />
+                  {entry.label}
+                </SelectItem>
+              ))}
+              <SelectItem value={MANAGE_TTS_MODELS}>
+                <HugeiconsIcon icon={Settings01Icon} className="size-3.5" />
+                管理模型…
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {selectedEntry && (
+            <p className="text-xs text-muted-foreground">
+              {TTS_VENDOR_PRESETS[selectedEntry.vendor].label} ·{" "}
+              {selectedEntry.model}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="chat-voice-id">音色 ID</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="chat-voice-id"
+              value={voiceId}
+              onChange={(e) => changeVoiceId(e.target.value)}
+              placeholder="输入服务商的 voiceId"
+              autoComplete="off"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              className="shrink-0"
+              disabled={!entryId}
+              onClick={() => setPickerOpen(true)}
+            >
+              <HugeiconsIcon
+                icon={ListViewIcon}
+                className="size-4"
+                data-icon="inline-start"
+              />
+              从列表选择
+            </Button>
+          </div>
+          {voiceLabel ? (
+            <p className="text-xs text-muted-foreground">
+              已选：{voiceLabel}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              也可以直接从服务商控制台复制 voiceId 粘贴进来。
+            </p>
+          )}
+        </div>
+      </>
+    )
+  )
+
   return (
     <>
-        {variant === "dialog" ? (
-          <DialogHeader>
-            <DialogTitle>语音设置 · {characterName}</DialogTitle>
-            <DialogDescription>
-              {characterName}在聊天里偶尔会发语音。
-            </DialogDescription>
-          </DialogHeader>
-        ) : (
-          <div className="shrink-0">
-            <div className="text-base font-semibold">语音 · {characterName}</div>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              {characterName}在聊天里偶尔会发语音。
-            </p>
-          </div>
-        )}
+      {variant === "dialog" && (
+        <DialogHeader>
+          <DialogTitle>语音设置 · {characterName}</DialogTitle>
+          <DialogDescription>
+            {characterName}在聊天里偶尔会发语音。
+          </DialogDescription>
+        </DialogHeader>
+      )}
 
-        {/* 滚动区自带 p-1：末尾控件的焦点环不会被滚动边界裁掉 */}
-        {loadError !== null ? (
-          <div className="py-10 text-center text-sm text-destructive">
-            语音设置加载失败：{loadError}
-          </div>
-        ) : setup === null ? (
-          <div className="py-10 text-center text-sm text-muted-foreground">
-            正在加载…
-          </div>
-        ) : (
-          <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label>频率</Label>
-                <span className="text-sm text-muted-foreground tabular-nums">
-                  {frequency}%
-                </span>
-                
+      {/* 滚动区自带 p-1：末尾控件的焦点环不会被滚动边界裁掉 */}
+      {loadError !== null ? (
+        <div className="py-10 text-center text-sm text-destructive">
+          语音设置加载失败：{loadError}
+        </div>
+      ) : setup === null ? (
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          正在加载…
+        </div>
+      ) : isPage ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-2">
+          <section className="rounded-2xl border border-border bg-card p-5">
+            <div className="flex items-baseline justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold">主动发语音频率</h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  控制角色在聊天中主动发送语音消息的概率
+                </p>
               </div>
+              <span className="text-xl font-semibold tracking-tight tabular-nums">
+                {frequency}%
+              </span>
+            </div>
+            <div className="mt-4">
               <Slider
                 min={0}
                 max={100}
                 step={1}
                 value={[frequency]}
                 onValueChange={(value) => setFrequency(sliderValue(value))}
-                onValueCommitted={(value) =>
-                  saveFrequency(sliderValue(value))
-                }
+                onValueCommitted={(value) => saveFrequency(sliderValue(value))}
                 aria-label="发语音频率"
               />
-              <p className="text-xs text-muted-foreground">
-                控制角色在聊天中主动发送语音消息的概率
+            </div>
+            {frequency === 0 && (
+              <p className="mt-3 rounded-xl bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                当前频率是 0%，保存音色后聊天也不会主动发语音（AI 事件模式不受影响）。
+              </p>
+            )}
+          </section>
+
+          <section className="overflow-hidden rounded-2xl border border-border bg-card">
+            <div className="border-b border-border bg-muted/20 px-5 py-3.5">
+              <h2 className="text-sm font-semibold">角色音色</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                选择该角色使用的文字转语音模型与具体音色
               </p>
             </div>
-
-            {setup.entries.length === 0 ? (
-              <div className="rounded-xl border border-border bg-muted/30 px-4 py-5 text-sm">
-                <p className="font-medium">还没有语音模型</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  先在设置页「TTS模型」添加 Fish Audio / ElevenLabs
-                  之一，再回来为本角色选择音色。
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="mt-3"
-                  onClick={() => {
-                    void api.openSettings("tts")
-                  }}
-                >
-                  <HugeiconsIcon
-                    icon={VolumeHighIcon}
-                    className="size-4"
-                    data-icon="inline-start"
-                  />
-                  去设置页添加语音模型
+            <div className="flex flex-col gap-4 p-5">{modelAndVoiceFields}</div>
+            {setup.entries.length > 0 && (
+              <div className="flex items-center justify-end gap-2 border-t border-border bg-muted/20 px-5 py-3">
+                {configured && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={clear}
+                    disabled={saving || characterId === null}
+                  >
+                    清除本角色音色
+                  </Button>
+                )}
+                <Button size="sm" onClick={save} disabled={!canSave}>
+                  {saving ? "保存中…" : "保存音色"}
                 </Button>
               </div>
-            ) : (
-              <>
-                <div className="flex flex-col gap-1.5">
-                  <Label>语音模型</Label>
-                  <Select
-                    items={setup.entries.map((entry) => ({
-                      value: entry.id,
-                      label: entry.label,
-                    }))}
-                    value={entryId}
-                    onValueChange={(value) => {
-                      if (!value) return
-                      if (value === MANAGE_TTS_MODELS) {
-                        void api.openSettings("tts")
-                        return
-                      }
-                      setEntryId(value)
-                      setVoiceId("")
-                      setVoiceLabel(undefined)
-                      setPickerOpen(false)
-                    }}
-                  >
-                    <SelectTrigger aria-label="语音模型">
-                      <SelectValue>
-                        {(value: string | null) => {
-                          const selected = setup.entries.find(
-                            (entry) => entry.id === value,
-                          )
-                          if (!selected) return null
-                          return (
-                            <>
-                              <VendorIcon
-                                vendor={selected.vendor}
-                                className="size-3.5"
-                              />
-                              {selected.label}
-                            </>
-                          )
-                        }}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {setup.entries.map((entry) => (
-                        <SelectItem key={entry.id} value={entry.id}>
-                          <VendorIcon
-                            vendor={entry.vendor}
-                            className="size-3.5"
-                          />
-                          {entry.label}
-                        </SelectItem>
-                      ))}
-                      <SelectItem value={MANAGE_TTS_MODELS}>
-                        <HugeiconsIcon
-                          icon={Settings01Icon}
-                          className="size-3.5"
-                        />
-                        管理模型…
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                  {selectedEntry && (
-                    <p className="text-xs text-muted-foreground">
-                      {TTS_VENDOR_PRESETS[selectedEntry.vendor].label} ·{" "}
-                      {selectedEntry.model}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="chat-voice-id">音色 ID</Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id="chat-voice-id"
-                      value={voiceId}
-                      onChange={(e) => changeVoiceId(e.target.value)}
-                      placeholder="输入服务商的 voiceId"
-                      autoComplete="off"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="shrink-0"
-                      disabled={!entryId}
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      <HugeiconsIcon
-                        icon={ListViewIcon}
-                        className="size-4"
-                        data-icon="inline-start"
-                      />
-                      从列表选择
-                    </Button>
-                  </div>
-                  {voiceLabel ? (
-                    <p className="text-xs text-muted-foreground">
-                      已选：{voiceLabel}
-                    </p>
-                  ) : (
-                    <p className="text-xs text-muted-foreground">
-                      也可以直接从服务商控制台复制 voiceId 粘贴进来。
-                    </p>
-                  )}
-                </div>
-
-                {frequency === 0 && (
-                  <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                    当前频率是 0%，保存音色也不会发语音。
-                  </p>
-                )}
-              </>
             )}
+          </section>
+        </div>
+      ) : (
+        <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label>频率</Label>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {frequency}%
+              </span>
+            </div>
+            <Slider
+              min={0}
+              max={100}
+              step={1}
+              value={[frequency]}
+              onValueChange={(value) => setFrequency(sliderValue(value))}
+              onValueCommitted={(value) => saveFrequency(sliderValue(value))}
+              aria-label="发语音频率"
+            />
+            <p className="text-xs text-muted-foreground">
+              控制角色在聊天中主动发送语音消息的概率
+            </p>
           </div>
-        )}
 
-        <VoicePickerDialog
-          open={pickerOpen}
-          onOpenChange={setPickerOpen}
-          entryId={entryId}
-          entryLabel={entryLabel}
-          currentVoiceId={voiceId}
-          listVoices={api.listVoices}
-          onPick={pickVoice}
-        />
+          {modelAndVoiceFields}
 
-        {variant === "dialog" ? (
-          <DialogFooter>
-            {configured && (
-              <Button
-                variant="outline"
-                onClick={clear}
-                disabled={saving || characterId === null}
-              >
-                清除本角色音色
-              </Button>
-            )}
+          {setup.entries.length > 0 && frequency === 0 && (
+            <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              当前频率是 0%，保存音色也不会发语音。
+            </p>
+          )}
+        </div>
+      )}
+
+      <VoicePickerDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        entryId={entryId}
+        entryLabel={entryLabel}
+        currentVoiceId={voiceId}
+        listVoices={api.listVoices}
+        onPick={pickVoice}
+      />
+
+      {variant === "dialog" && (
+        <DialogFooter>
+          {configured && (
             <Button
               variant="outline"
-              onClick={() => onClose?.()}
-              disabled={saving}
+              onClick={clear}
+              disabled={saving || characterId === null}
             >
-              取消
+              清除本角色音色
             </Button>
-            <Button
-              onClick={save}
-              disabled={
-                saving ||
-                characterId === null ||
-                setup === null ||
-                setup.entries.length === 0 ||
-                !entryId ||
-                !voiceId.trim()
-              }
-            >
-              {saving ? "保存中…" : "保存"}
-            </Button>
-          </DialogFooter>
-        ) : (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border pt-4">
-            {configured && (
-              <Button
-                variant="outline"
-                onClick={clear}
-                disabled={saving || characterId === null}
-              >
-                清除本角色音色
-              </Button>
-            )}
-            <Button
-              onClick={save}
-              disabled={
-                saving ||
-                characterId === null ||
-                setup === null ||
-                setup.entries.length === 0 ||
-                !entryId ||
-                !voiceId.trim()
-              }
-            >
-              {saving ? "保存中…" : "保存"}
-            </Button>
-          </div>
-        )}
+          )}
+          <Button
+            variant="outline"
+            onClick={() => onClose?.()}
+            disabled={saving}
+          >
+            取消
+          </Button>
+          <Button onClick={save} disabled={!canSave}>
+            {saving ? "保存中…" : "保存"}
+          </Button>
+        </DialogFooter>
+      )}
     </>
   )
 }
