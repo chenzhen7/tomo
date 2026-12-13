@@ -530,8 +530,9 @@ async function boot() {
         chatWindow.show()
         return
       }
-      if (action === "open-tomo") {
-        showMainWindow()
+      if (action === "hide-pet") {
+        settings.setPetVisible(false)
+        notifySettingsChanged()
         return
       }
       if (action === "close-pet") {

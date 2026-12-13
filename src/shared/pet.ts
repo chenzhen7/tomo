@@ -460,7 +460,7 @@ export function isPetToolbarPosition(
 export const PET_TOOLBAR_ACTIONS = [
   "chat",
   "toggle-sound",
-  "open-tomo",
+  "hide-pet",
   "close-pet",
 ] as const
 export type PetToolbarAction = (typeof PET_TOOLBAR_ACTIONS)[number]

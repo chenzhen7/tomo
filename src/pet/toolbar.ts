@@ -1,7 +1,7 @@
 import {
   BubbleChatIcon,
-  Home01Icon,
   PowerIcon,
+  ViewOffIcon,
   VolumeHighIcon,
   VolumeOffIcon,
 } from "@hugeicons/core-free-icons"
@@ -118,10 +118,10 @@ export function createPetToolbar(deps: {
   divider.className = "toolbar-divider"
   divider.setAttribute("aria-hidden", "true")
   element.append(divider)
-  const openTomo = makeButton("打开 tomo", Home01Icon, "open-tomo")
+  const hidePet = makeButton("隐藏桌宠", ViewOffIcon, "hide-pet")
   const sound = makeButton("关闭声音", VolumeHighIcon, "toggle-sound")
   const closePet = makeButton("关闭宠物", PowerIcon, "close-pet")
-  const buttons = [chat, openTomo, sound, closePet]
+  const buttons = [chat, hidePet, sound, closePet]
 
   function updateSettings(next: PetToolbarSettings) {
     settings = next

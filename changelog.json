@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "3.4.4",
+      "date": "2026-12-13",
+      "changes": [
+        {
+          "kind": "improve",
+          "text": "桌宠悬浮操作栏的「打开 tomo」按钮改为「隐藏桌宠」，方便快速收起桌宠"
+        },
+        {
+          "kind": "improve",
+          "text": "重构角色详情页布局与各子面板视觉体验"
+        }
+      ]
+    },
+    {
       "version": "3.4.3",
       "date": "2026-12-11",
       "changes": [

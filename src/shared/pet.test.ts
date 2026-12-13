@@ -355,8 +355,9 @@ describe("悬停操作栏布局", () => {
       expect(isPetToolbarPosition(position)).toBe(true)
     // 顶部会压住头顶气泡带，已不再支持
     expect(isPetToolbarPosition("top")).toBe(false)
-    for (const action of ["chat", "toggle-sound", "open-tomo", "close-pet"])
+    for (const action of ["chat", "toggle-sound", "hide-pet", "close-pet"])
       expect(isPetToolbarAction(action)).toBe(true)
+    expect(isPetToolbarAction("open-tomo")).toBe(false)
     expect(isPetToolbarAction("toggle-bubble")).toBe(false)
     expect(isPetToolbarAction("more")).toBe(false)
     for (const value of [null, {}, true, "setGuard", "quit"]) {
