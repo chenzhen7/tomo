@@ -1,0 +1,118 @@
+# WebM 宠物包格式（`tomo-webm`）
+
+> 地位：tomo 新一代桌宠视觉资产标准格式。用于取代或补充 PetDex 精灵图集（低帧率、固定 9 行动作限制），支持 24 FPS 透明通道视频、多变体动作及额外互动动作池（`extras`）。
+> 关联契约：[角色库包格式](角色库包格式.md)、[PetDex宠物包格式](PetDex宠物包格式.md)、[事件状态映射契约](事件状态映射契约.md)。
+
+---
+
+## 1. 目录结构与格式判别
+
+### 1.1 身体段文件布局
+
+```text
+my-webm-pet/
+├── pet.json                     # 元数据（声明 "format": "tomo-webm"）
+├── cover.webp                   # 静态锚点图（亦接受 cover.png）
+└── states/                      # 透明通道 VP9 WebM（yuva420p）
+    ├── idle.webm                # 也可为 idle-1.webm / idle-2.webm 等任意安全相对路径
+    ├── running.webm
+    ├── jumping.webm
+    ├── waving.webm
+    ├── waiting.webm
+    ├── failed.webm
+    ├── dragging.webm
+    ├── review.webm              # 可选
+    └── extra-*.webm             # 可选额外互动动作
+```
+
+### 1.2 与 PetDex 的物理判别
+
+- `pet.json` 顶层存在 `"format": "tomo-webm"` → 按 WebM 身体解析；
+- 无该字段 → 按既有 PetDex（`spritesheet.(webp|png)`）解析；
+- 禁止同一角色目录下同时残留两种身体的资产文件（更换身体写入前必须清理旧格式残留文件）。
+
+---
+
+## 2. `pet.json` Schema 与字段约束
+
+```json
+{
+  "format": "tomo-webm",
+  "version": 1,
+  "name": "提弗洛斯",
+  "cover": "cover.webp",
+  "states": {
+    "idle": ["states/idle-1.webm", "states/idle-2.webm"],
+    "running": "states/running.webm",
+    "jumping": "states/jumping.webm",
+    "waving": "states/waving.webm",
+    "waiting": "states/waiting.webm",
+    "failed": "states/failed.webm",
+    "dragging": "states/dragging.webm",
+    "review": "states/review.webm"
+  },
+  "extras": [
+    "states/extra-stretch.webm",
+    "states/extra-tea.webm"
+  ]
+}
+```
+
+### 字段约束
+
+- `format`：固定 `"tomo-webm"`；
+- `version`：固定 `1`；
+- `name`：可选非空字符串（纯 WebM 包导入缺 `manifest.json` 时取它作角色名，延续 `pickPetName` 兜底规则）；
+- `cover`：相对安全路径（仅允许 `.webp` / `.png`，不可含 `..` 或绝对路径，文件必须存在）；
+- `states`：对象，键必须属于 `{ "idle", "running", "jumping", "waving", "waiting", "failed", "dragging", "review" }`；
+  - 每个值为非空相对 `.webm` 路径或非空字符串数组（变体列表，去重、每态上限 **8** 个变体）；
+  - **完整性门槛**：
+    - 完整 `v5` 角色包导出 / 市场上传：**`6 + 1` 必选**（`idle` / `running` / `jumping` / `waving` / `waiting` / `failed` + `dragging`），`review` 可选；
+    - 纯 `tomo-webm` 身体包本地导入：至少要求 `cover` + `states.idle` 存在。
+- `extras`：可选相对 `.webm` 路径数组（去重、上限 **16** 个），自动并入点击宠物与每 45–90s 空闲小动作轮换池，详情页可逐个试看。不改桌宠悬浮工具栏，不绑定独立语音或气泡台词。
+
+---
+
+## 3. WebM 容器校验与画幅规范
+
+客户端主进程（纯 JS）与市场服务端（纯 Java）均使用轻量 EBML 头解析器校验 `.webm` 文件（不依赖 `ffmpeg`）：
+
+| 校验项 | 规则 | 目的 |
+|---|---|---|
+| 容器魔数与文档类型 | EBML `0x1A45DFA3`，`DocType === "webm"` | 拒绝 MP4 改后缀等假文件 |
+| 视频编码 | TrackEntry `CodecID === "V_VP9"` | 确保 Electron / 浏览器普遍可解 |
+| 透明通道标志 | Video `AlphaMode === 1` | 拒绝未抠绿幕的不透明视频 |
+| 视频时长 | `Info.Duration * TimecodeScale` 解析有效且 `300ms <= durationMs <= 15_000ms` | 为主进程闹钟提供真实时长，防死循环或超长视频 |
+| 分辨率与比例 | `128 <= width, height <= 1920`；同包内 `cover` 与全部 `.webm` 的 `width/height` 比例误差 `<= 1%` | 防止画幅跳变、OOM 与解码卡顿 |
+| 体积上限 | 单个 `.webm` ≤ `10MB`，`cover` ≤ `5MB`，整包 ≤ `200MB` | 控制内存与 CDN 成本 |
+
+> 若 `Info` 位于文件末尾，EBML 解析器通过 `SeekHead` 跳读或扫描定位 `Info`。
+
+### 渲染画幅与制作建议
+
+- 客户端渲染器在 `PET_BODY_SIZE`（`192×208`）内按**脚底居中 `contain`** 等比绘制视频帧，并保留 `outlineInset()` 内缩，复用 `outline.ts` 描边逻辑与 `alphaAt` 命中检测；
+- 推荐制作尺寸：`384×416` 或 `576×624`（`12:13` 比例，与标准帧 `192×208` 对齐）。
+
+---
+
+## 4. 状态分类与缺失回退规则
+
+### 4.1 状态分类
+
+- **基础态（循环）**：`idle` / `running` / `waiting` / `review`（可选）
+- **瞬时态（单次播完停末帧等主进程闹钟归位）**：`waving` / `jumping` / `failed` + 身体自带的 `extras[i]`（点击优先级 `1.5` / 空闲优先级 `0.5`）
+- **拖拽态（循环）**：`dragging`（WebM 专用，取代 PetDex 的 `running-left` / `running-right`）
+
+### 4.2 缺失状态回退链
+
+针对本地导入的残缺 WebM 包与可选的 `review`，回退仅作用于**播放解析层**（`PetStateMachine` 语义层仍正常维护 `base` 与 `compactReturnBase` 存档）：
+
+| 目标状态 | 回退链 |
+|---|---|
+| `review` | `review` → `running` → `idle` |
+| `running` | `running` → `idle` |
+| `waiting` | `waiting` → `idle` |
+| `dragging` | `dragging` → `running` → `idle` |
+| `jumping` | `jumping` → `waving` → `null`（无瞬时动作，不阻塞基础态切换） |
+| `waving` | `waving` → `jumping` → `null` |
+| `failed` | `failed` → `null`（不借用正向动作代替失败，依然播红框气泡 + 语音） |
