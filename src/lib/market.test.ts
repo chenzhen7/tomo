@@ -33,7 +33,25 @@ const validEvents = [
 describe("parseSummary", () => {
   it("合法字段完整解析", () => {
     const s = parseSummary({ ...validSummary, coverUrl: "https://x/cover.png" })
-    expect(s).toEqual({ ...validSummary, coverUrl: "https://x/cover.png" })
+    expect(s).toEqual({
+      ...validSummary,
+      coverUrl: "https://x/cover.png",
+      bodyType: "petdex",
+      coverImageUrl: null,
+      idleVideoUrl: null,
+    })
+  })
+
+  it("解析 WebM v5 市场列表字段", () => {
+    const s = parseSummary({
+      ...validSummary,
+      bodyType: "webm",
+      coverImageUrl: "https://x/cover.webp",
+      idleVideoUrl: "https://x/idle.webm",
+    })
+    expect(s.bodyType).toBe("webm")
+    expect(s.coverImageUrl).toBe("https://x/cover.webp")
+    expect(s.idleVideoUrl).toBe("https://x/idle.webm")
   })
 
   it("previewAudioUrl 为 null（包内无音频）解析为 null", () => {

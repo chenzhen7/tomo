@@ -17,13 +17,19 @@ import {
   PET_STATE_FRAME_MS,
   PET_STATE_LABEL,
   PET_STATE_ROWS,
+  WEBM_ALL_STATES,
+  WEBM_STATE_LABEL,
   stateDurationMs,
   type PetState,
+  type WebmState,
 } from "@/shared/pet"
 import {
   eventsDriving,
   INTERACTION_DRIVERS,
+  isExtraActionKey,
   PET_STATE_KIND,
+  WEBM_STATE_KIND,
+  type ExtraActionKey,
   type PetStateKind,
 } from "@/shared/pet-action"
 
@@ -60,27 +66,70 @@ export function PetPanel({
   onPickBody: () => void
 }) {
   const [previewState, setPreviewState] = React.useState<PetState>("idle")
-  const sheetUrl = character.petSheetUrl
+  const [webmTarget, setWebmTarget] = React.useState<WebmState | ExtraActionKey>("idle")
+  const [webmVariant, setWebmVariant] = React.useState(0)
+
+  const webmBody = character.petBody?.kind === "webm" ? character.petBody : null
+  const sheetUrl = webmBody ? null : character.petSheetUrl
   // 规格与预览吃的是同一份 sheet，确保数字与画面一致
   const { sheet, error } = usePetSheet(sheetUrl)
-  const status = sheetStateOf(sheetUrl, sheet, error)
+  const status = webmBody ? "ready" : sheetStateOf(sheetUrl, sheet, error)
   const hasBody = character.hasBody
 
-  const activeKind = PET_STATE_KIND[previewState]
-  const activeDriving = eventsDriving(previewState)
-  const activeInteractions = INTERACTION_DRIVERS[previewState]
+  // WebM 当前选中动作的视频与元信息
+  const webmClips = webmBody && !isExtraActionKey(webmTarget) ? (webmBody.states[webmTarget] ?? []) : []
+  const webmActiveClip = webmBody
+    ? isExtraActionKey(webmTarget)
+      ? webmBody.extras[Number(webmTarget.slice(6))] ?? null
+      : webmClips[webmVariant % Math.max(1, webmClips.length)] ?? webmBody.states.idle?.[0] ?? null
+    : null
+
+  const activeLabel = webmBody
+    ? isExtraActionKey(webmTarget)
+      ? `额外 ${Number(webmTarget.slice(6)) + 1}`
+      : WEBM_STATE_LABEL[webmTarget]
+    : PET_STATE_LABEL[previewState]
+  const activeKind: PetStateKind = webmBody
+    ? isExtraActionKey(webmTarget)
+      ? "transient"
+      : WEBM_STATE_KIND[webmTarget]
+    : PET_STATE_KIND[previewState]
+  const activeDriving = webmBody
+    ? isExtraActionKey(webmTarget) || webmTarget === "dragging"
+      ? []
+      : eventsDriving(webmTarget as PetState)
+    : eventsDriving(previewState)
+  const activeInteractions = webmBody
+    ? webmTarget === "dragging"
+      ? ["拖拽宠物"]
+      : isExtraActionKey(webmTarget)
+        ? ["点击宠物", "空闲小动作"]
+        : INTERACTION_DRIVERS[webmTarget as PetState]
+    : INTERACTION_DRIVERS[previewState]
   const activeFrames = PET_STATE_FRAME_MS[previewState].length
-  const activeDuration = seconds(stateDurationMs(previewState))
+  const activeDuration = webmBody
+    ? seconds(webmActiveClip?.durationMs ?? 0)
+    : seconds(stateDurationMs(previewState))
 
   // 解出来才有得报，坏图时整块不出现（几何算不出来正是坏图的定义）
-  const spec = sheet
+  const spec = webmBody
     ? [
-        { label: "图集尺寸", value: `${sheet.width} × ${sheet.height}` },
-        { label: "网格布局", value: `${PET_SHEET_COLUMNS} 列 × ${sheet.geo.rows} 行` },
-        { label: "单帧尺寸", value: `${sheet.geo.frameW} × ${sheet.geo.frameH}` },
-        { label: "包格式", value: BODY_SOURCE },
+        { label: "分辨率", value: `${webmBody.meta.width} × ${webmBody.meta.height}` },
+        { label: "视频编码", value: webmBody.meta.codec },
+        {
+          label: "动作数",
+          value: `${Object.keys(webmBody.states).length} 态 + ${webmBody.extras.length} 额外`,
+        },
+        { label: "包格式", value: "tomo-webm" },
       ]
-    : null
+    : sheet
+      ? [
+          { label: "图集尺寸", value: `${sheet.width} × ${sheet.height}` },
+          { label: "网格布局", value: `${PET_SHEET_COLUMNS} 列 × ${sheet.geo.rows} 行` },
+          { label: "单帧尺寸", value: `${sheet.geo.frameW} × ${sheet.geo.frameH}` },
+          { label: "包格式", value: BODY_SOURCE },
+        ]
+      : null
 
   return (
     <section className="overflow-hidden rounded-2xl border border-border bg-card">
@@ -128,6 +177,25 @@ export function PetPanel({
                 <HugeiconsIcon icon={Alert02Icon} className="size-6" />
                 <span className="text-xs">图集无法渲染</span>
               </div>
+            ) : webmBody ? (
+              webmActiveClip ? (
+                <video
+                  key={webmActiveClip.url}
+                  src={webmActiveClip.url}
+                  poster={webmBody.coverUrl}
+                  muted
+                  loop
+                  autoPlay
+                  playsInline
+                  className="aspect-[12/13] h-56 object-contain"
+                />
+              ) : (
+                <img
+                  src={webmBody.coverUrl}
+                  alt={character.name}
+                  className="aspect-[12/13] h-56 object-contain"
+                />
+              )
             ) : (
               <PetPreview
                 sheetUrl={sheetUrl}
@@ -142,7 +210,7 @@ export function PetPanel({
           {status === "ready" && (
             <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/90 px-3 py-1 text-[11px] text-muted-foreground tabular-nums backdrop-blur-sm">
               <span className="font-medium text-foreground">
-                {PET_STATE_LABEL[previewState]}
+                {activeLabel}
               </span>
               <span aria-hidden="true" className="opacity-40">
                 ·
@@ -152,7 +220,7 @@ export function PetPanel({
                 ·
               </span>
               <span>
-                {activeFrames} 帧 / {activeDuration}
+                {webmBody ? activeDuration : `${activeFrames} 帧 / ${activeDuration}`}
               </span>
             </div>
           )}
@@ -192,49 +260,154 @@ export function PetPanel({
 
           {status === "ready" && (
             <>
-              <div
-                role="group"
-                aria-label="选择预览动作"
-                className="grid grid-cols-3 gap-2"
-              >
-                {PET_STATE_ROWS.map((action) => {
-                  const selected = previewState === action
-                  const label = PET_STATE_LABEL[action]
-                  const timing = `${PET_STATE_FRAME_MS[action].length} 帧 · ${seconds(stateDurationMs(action))}`
-                  return (
-                    <button
-                      key={action}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => setPreviewState(action)}
-                      className={cn(
-                        "flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors",
-                        selected
-                          ? "border-foreground bg-foreground text-background"
-                          : "border-border bg-background text-foreground hover:border-foreground/25 hover:bg-muted/50",
-                      )}
-                    >
-                      <span className="text-xs font-medium">{label}</span>
-                      <span
+              {webmBody ? (
+                <>
+                  <div
+                    role="group"
+                    aria-label="选择预览动作"
+                    className="grid grid-cols-4 gap-2"
+                  >
+                    {WEBM_ALL_STATES.map((action) => {
+                      const clips = webmBody.states[action] ?? []
+                      const available = clips.length > 0
+                      const selected = webmTarget === action
+                      const label = WEBM_STATE_LABEL[action]
+                      const timing = available
+                        ? clips.length > 1
+                          ? `${clips.length} 变体 · ${seconds(clips[0].durationMs)}`
+                          : seconds(clips[0].durationMs)
+                        : "可选未提供"
+                      return (
+                        <button
+                          key={action}
+                          type="button"
+                          disabled={!available}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setWebmTarget(action)
+                            setWebmVariant(0)
+                          }}
+                          className={cn(
+                            "flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors",
+                            !available && "cursor-not-allowed opacity-45",
+                            selected
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background text-foreground hover:border-foreground/25 hover:bg-muted/50",
+                          )}
+                        >
+                          <span className="text-xs font-medium">{label}</span>
+                          <span
+                            className={cn(
+                              "text-[11px] tabular-nums",
+                              selected ? "text-background/70" : "text-muted-foreground",
+                            )}
+                          >
+                            {timing}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {webmClips.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-muted-foreground">变体切换：</span>
+                      {webmClips.map((clip, i) => (
+                        <button
+                          key={clip.url}
+                          type="button"
+                          onClick={() => setWebmVariant(i)}
+                          className={cn(
+                            "rounded-lg border px-2 py-0.5 text-[11px] tabular-nums transition-colors",
+                            webmVariant === i
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          变体 {i + 1}（{seconds(clip.durationMs)}）
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {webmBody.extras.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-muted-foreground">
+                        额外动作（自动并入点击与空闲轮换池）
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {webmBody.extras.map((clip, i) => {
+                          const key: ExtraActionKey = `extra:${i}`
+                          const selected = webmTarget === key
+                          return (
+                            <button
+                              key={clip.url}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setWebmTarget(key)
+                                setWebmVariant(0)
+                              }}
+                              className={cn(
+                                "rounded-lg border px-2.5 py-1 text-xs tabular-nums transition-colors",
+                                selected
+                                  ? "border-foreground bg-foreground text-background"
+                                  : "border-border bg-background text-foreground hover:bg-muted/50",
+                              )}
+                            >
+                              额外 {i + 1} · {seconds(clip.durationMs)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div
+                  role="group"
+                  aria-label="选择预览动作"
+                  className="grid grid-cols-3 gap-2"
+                >
+                  {PET_STATE_ROWS.map((action) => {
+                    const selected = previewState === action
+                    const label = PET_STATE_LABEL[action]
+                    const timing = `${PET_STATE_FRAME_MS[action].length} 帧 · ${seconds(stateDurationMs(action))}`
+                    return (
+                      <button
+                        key={action}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setPreviewState(action)}
                         className={cn(
-                          "text-[11px] tabular-nums",
+                          "flex flex-col items-start gap-0.5 rounded-xl border px-3 py-2 text-left transition-colors",
                           selected
-                            ? "text-background/70"
-                            : "text-muted-foreground",
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-border bg-background text-foreground hover:border-foreground/25 hover:bg-muted/50",
                         )}
                       >
-                        {timing}
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+                        <span className="text-xs font-medium">{label}</span>
+                        <span
+                          className={cn(
+                            "text-[11px] tabular-nums",
+                            selected
+                              ? "text-background/70"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {timing}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
 
               {/* 把原本藏在 title tooltip 里的触发规则直接呈现在页面上 */}
               <div className="mt-auto rounded-xl border border-border/80 bg-muted/30 px-3.5 py-3">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-medium">
-                    {PET_STATE_LABEL[previewState]}
+                    {activeLabel}
                   </span>
                   <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
                     {KIND_LABEL[activeKind]}

@@ -4,6 +4,7 @@ import { Alert02Icon, InformationCircleIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { PetPreview } from "@/components/pet-preview"
+import type { MarketPetBody } from "@/lib/market"
 import { sheetStateOf } from "@/lib/pet-sheet"
 import { usePetSheet } from "@/lib/use-pet-sheet"
 import { cn } from "@/lib/utils"
@@ -11,13 +12,19 @@ import {
   PET_STATE_FRAME_MS,
   PET_STATE_LABEL,
   PET_STATE_ROWS,
+  WEBM_ALL_STATES,
+  WEBM_STATE_LABEL,
   stateDurationMs,
   type PetState,
+  type WebmState,
 } from "@/shared/pet"
 import {
   eventsDriving,
   INTERACTION_DRIVERS,
+  isExtraActionKey,
   PET_STATE_KIND,
+  WEBM_STATE_KIND,
+  type ExtraActionKey,
   type PetStateKind,
 } from "@/shared/pet-action"
 
@@ -145,6 +152,8 @@ export function PetStateChoices({
 /** 市场详情把角色简介与动作列表并排展示，图集加载成功后才允许选动作。 */
 export function PetStatePlayer({
   sheetUrl,
+  webmBody,
+  coverImageUrl,
   name,
   state,
   onChange,
@@ -155,6 +164,10 @@ export function PetStatePlayer({
 }: {
   /** 图集 URL；`null` = 没有图集（不是加载失败） */
   sheetUrl: string | null
+  /** WebM 身体视频清单（市场详情用） */
+  webmBody?: MarketPetBody | null
+  /** WebM 静态封面图 URL */
+  coverImageUrl?: string | null
   /** 角色名，仅用于无图/坏图时的首字占位与无障碍标签 */
   name: string
   /** 当前选中的动作（受控） */
@@ -169,9 +182,23 @@ export function PetStatePlayer({
   /** 无图时左边空框里的动作——入口贴着它作用的对象 */
   emptyAction?: React.ReactNode
 }) {
+  const [webmTarget, setWebmTarget] = React.useState<WebmState | ExtraActionKey>("idle")
+  const [webmVariant, setWebmVariant] = React.useState(0)
+
+  const isWebm = webmBody !== undefined && webmBody !== null
   // 坏图判定只在渲染进程做得出（主进程不解码图片），所以这里读同一份加载结果
-  const { sheet, error } = usePetSheet(sheetUrl)
-  const status = sheetStateOf(sheetUrl, sheet, error)
+  const { sheet, error } = usePetSheet(isWebm ? null : sheetUrl)
+  const status = isWebm ? "ready" : sheetStateOf(sheetUrl, sheet, error)
+
+  const webmClips =
+    isWebm && !isExtraActionKey(webmTarget) ? (webmBody.states[webmTarget] ?? []) : []
+  const activeVideoUrl = isWebm
+    ? isExtraActionKey(webmTarget)
+      ? webmBody.extras[Number(webmTarget.slice(6))] ?? null
+      : webmClips[webmVariant % Math.max(1, webmClips.length)] ??
+        webmBody.states.idle?.[0] ??
+        null
+    : null
 
   return (
     <div className="flex items-start gap-5">
@@ -191,6 +218,25 @@ export function PetStatePlayer({
           <HugeiconsIcon icon={Alert02Icon} className="size-6" />
           <span className="text-xs">图集无法渲染</span>
         </div>
+      ) : isWebm ? (
+        activeVideoUrl ? (
+          <video
+            key={activeVideoUrl}
+            src={activeVideoUrl}
+            poster={coverImageUrl ?? undefined}
+            muted
+            loop
+            autoPlay
+            playsInline
+            className="aspect-[12/13] h-65 shrink-0 object-contain"
+          />
+        ) : (
+          <img
+            src={coverImageUrl ?? undefined}
+            alt={name}
+            className="aspect-[12/13] h-65 shrink-0 object-contain"
+          />
+        )
       ) : (
         /* 只画宠物，不铺底色：那层底色是给"框"用的，而宠物窗口里本来就什么都没有——
            桌面上看到的就是这只宠物浮在桌面背景上，这里预览的也该是同一件事 */
@@ -212,7 +258,97 @@ export function PetStatePlayer({
           </PetNotice>
         ) : null}
 
-        {status === "ready" && <PetStateChoices state={state} onChange={onChange} />}
+        {status === "ready" &&
+          (isWebm ? (
+            <div className="space-y-2.5">
+              <div role="group" aria-label="选择预览动作" className="grid grid-cols-4 gap-2">
+                {WEBM_ALL_STATES.map((action) => {
+                  const clips = webmBody.states[action] ?? []
+                  const available = clips.length > 0
+                  const selected = webmTarget === action
+                  const label = WEBM_STATE_LABEL[action]
+                  const kindLabel = KIND_LABEL[WEBM_STATE_KIND[action]]
+                  return (
+                    <button
+                      key={action}
+                      type="button"
+                      disabled={!available}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setWebmTarget(action)
+                        setWebmVariant(0)
+                      }}
+                      title={`${label} · ${kindLabel}`}
+                      className={cn(
+                        "flex flex-col items-center gap-0.5 rounded-xl border px-2.5 py-2 text-xs transition-colors",
+                        !available && "cursor-not-allowed opacity-45",
+                        selected
+                          ? "border-primary bg-primary font-medium text-primary-foreground"
+                          : "border-border text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      <span>{label}</span>
+                      <span className="text-[11px] opacity-70">
+                        {available ? (clips.length > 1 ? `${clips.length} 变体` : kindLabel) : "未提供"}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {webmClips.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">变体：</span>
+                  {webmClips.map((url, i) => (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() => setWebmVariant(i)}
+                      className={cn(
+                        "rounded-lg border px-2 py-0.5 text-[11px] transition-colors",
+                        webmVariant === i
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      变体 {i + 1}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {webmBody.extras.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">额外动作：</span>
+                  {webmBody.extras.map((url, i) => {
+                    const key: ExtraActionKey = `extra:${i}`
+                    const selected = webmTarget === key
+                    return (
+                      <button
+                        key={url}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setWebmTarget(key)
+                          setWebmVariant(0)
+                        }}
+                        className={cn(
+                          "rounded-lg border px-2 py-0.5 text-[11px] transition-colors",
+                          selected
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        额外 {i + 1}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <PetStateChoices state={state} onChange={onChange} />
+          ))}
       </div>
     </div>
   )

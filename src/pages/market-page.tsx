@@ -98,21 +98,75 @@ function ListCover({
   onOpen: () => void
 }) {
   const label = `查看 ${c.name} 的详情`
+  const btnRef = React.useRef<HTMLButtonElement>(null)
+  const videoRef = React.useRef<HTMLVideoElement>(null)
+  const isWebm = c.bodyType === "webm"
+  const [inView, setInView] = React.useState(false)
+
+  React.useEffect(() => {
+    if (!isWebm) return
+    const el = btnRef.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      (entries) => setInView(entries.some((e) => e.isIntersecting)),
+      { rootMargin: "100px" },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [isWebm])
+
+  React.useEffect(() => {
+    const video = videoRef.current
+    if (!video || !isWebm || !c.idleVideoUrl) return
+    if (inView) {
+      void video.play().catch((err) => {
+        console.warn("[market] 列表视频播放失败:", err)
+      })
+    } else {
+      video.pause()
+    }
+  }, [inView, isWebm, c.idleVideoUrl])
+
   return (
     <button
+      ref={btnRef}
       type="button"
       aria-label={label}
       title={label}
       onClick={onOpen}
       className="aspect-[12/13] h-32 shrink-0 cursor-pointer overflow-hidden rounded-xl"
     >
-      <PetPreview
-        sheetUrl={c.coverUrl}
-        name={c.name}
-        kind="preview"
-        animate
-        className="size-full"
-      />
+      {isWebm ? (
+        c.idleVideoUrl ? (
+          <video
+            ref={videoRef}
+            src={inView ? c.idleVideoUrl : undefined}
+            poster={c.coverImageUrl ?? undefined}
+            muted
+            loop
+            playsInline
+            className="size-full object-contain"
+          />
+        ) : c.coverImageUrl ? (
+          <img
+            src={c.coverImageUrl}
+            alt={c.name}
+            className="size-full object-contain"
+          />
+        ) : (
+          <div className="flex size-full items-center justify-center bg-muted font-medium text-muted-foreground">
+            {c.name.slice(0, 1)}
+          </div>
+        )
+      ) : (
+        <PetPreview
+          sheetUrl={c.coverUrl}
+          name={c.name}
+          kind="preview"
+          animate
+          className="size-full"
+        />
+      )}
     </button>
   )
 }

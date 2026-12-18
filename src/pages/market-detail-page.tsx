@@ -125,6 +125,8 @@ export function MarketDetailPage({
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-6">
           <PetStatePlayer
             sheetUrl={detail.spritesheetUrl}
+            webmBody={detail.bodyType === "webm" ? detail.petBody : null}
+            coverImageUrl={detail.coverImageUrl}
             name={detail.name}
             state={state}
             onChange={setState}

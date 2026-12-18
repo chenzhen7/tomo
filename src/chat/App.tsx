@@ -155,7 +155,11 @@ export function App() {
   ])
   // 启动数据到达前按「不跟随」渲染，关掉开关的用户不会先闪一下粉色
   const themed = bootstrap?.characterTheme ?? false
-  useCharacterTheme(viewedCharacter?.petSheetUrl ?? null, themed)
+  useCharacterTheme(
+    viewedCharacter?.petSheetUrl ?? null,
+    themed,
+    viewedCharacter?.petBody?.kind === "webm" ? viewedCharacter.petBody.coverUrl : null,
+  )
   // 升阶提示要报角色名；用 ref 避免把 applyStreamEvent 的订阅绑在名字变化上
   const viewedCharacterNameRef = React.useRef<string | null>(null)
   React.useEffect(() => {
@@ -1322,6 +1326,7 @@ export function App() {
             {themed && viewedCharacter && (
               <CharacterAvatar
                 sheetUrl={viewedCharacter.petSheetUrl}
+                petBody={viewedCharacter.petBody}
                 name={viewedCharacter.name}
               />
             )}

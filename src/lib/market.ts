@@ -2,6 +2,7 @@
  * 角色库（市场）API client：渲染进程唯一直连远端服务的模块。
  * 契约见《角色库公开接口契约》。
  */
+import { WEBM_ALL_STATES, type PetBodyKind, type WebmState } from "@/shared/pet"
 import { MARKET_BASE_URL } from "@/shared/urls"
 
 import { backend } from "./backend"
@@ -11,6 +12,11 @@ export const MARKET_TEST_BASE_URL = "http://localhost:8811"
 
 export type MarketSort = "latest" | "downloads"
 
+export interface MarketPetBody {
+  states: Partial<Record<WebmState, string[]>>
+  extras: string[]
+}
+
 /** 列表项（契约 CharacterSummary） */
 export interface MarketCharacterSummary {
   id: string
@@ -18,8 +24,14 @@ export interface MarketCharacterSummary {
   /** 简介（≤200 字）；服务端上传表单可不填，列为 NULL 时收成空串 */
   description: string
   author: string
-  /** 预览图 URL：服务端裁下的图集第一行（idle 行）整行，客户端逐格轮播；完整包恒有，null 仅兜底异常数据 */
+  /** 预览图 URL：PetDex 时为图集第一行；WebM 时为 null */
   coverUrl: string | null
+  /** 身体类型：petdex 或 webm（老服务端未下发时默认为 petdex） */
+  bodyType: PetBodyKind
+  /** WebM 静态封面图 URL（`v5`） */
+  coverImageUrl: string | null
+  /** WebM 首条 idle 视频 URL（`v5` 列表预览用） */
+  idleVideoUrl: string | null
   /** 自由标签（最多展示前 4 个）。服务端该列可为 NULL，`null` 与 `[]` 同义，统一收成空数组 */
   tags: string[]
   /** 语言标签（独立字段，如 zh / ja / en） */
@@ -60,7 +72,9 @@ export interface MarketCharacterDetail extends MarketCharacterSummary {
    * 一屏只开一只，下载数百 KB 图集可接受；列表页不给这个字段（它用 1/9 大小的 `coverUrl`）。
    */
   spritesheetUrl: string | null
-  /** 人格提示词（v4 包 persona.txt）；v3 存量条目为 null，客户端整块不渲染 */
+  /** WebM 身体各状态与额外动作 OSS 直链清单（v5） */
+  petBody: MarketPetBody | null
+  /** 人格提示词（v4/v5 包 persona.txt）；v3 存量条目为 null，客户端整块不渲染 */
   persona: string | null
 }
 
@@ -130,6 +144,38 @@ export function parsePublishedAt(publishedAt: string): Date {
  * 校验并收窄 CharacterSummary：字段缺失/类型错直接抛错（不静默兜底），
  * 例外只有 `tags`、`description` 两处「该列可为 NULL 且 NULL 与空值同义」的展示字段
  */
+const optStrOrNull = (v: unknown): string | null =>
+  v === undefined || v === null ? null : str(v)
+
+function parseBodyType(v: unknown): PetBodyKind {
+  if (v === undefined || v === null) return "petdex"
+  if (v === "petdex" || v === "webm") return v
+  throw new Error(`市场响应字段类型错误：bodyType 期望 petdex 或 webm，收到 ${String(v)}`)
+}
+
+function parseMarketPetBody(v: unknown): MarketPetBody | null {
+  if (v === undefined || v === null) return null
+  if (typeof v !== "object") throw new Error("市场响应字段类型错误：petBody 期望对象或 null")
+  const obj = v as Record<string, unknown>
+  const states: Partial<Record<WebmState, string[]>> = {}
+  if (obj.states !== undefined && obj.states !== null) {
+    if (typeof obj.states !== "object" || Array.isArray(obj.states)) {
+      throw new Error("市场响应字段类型错误：petBody.states 期望对象")
+    }
+    const allowed = new Set<string>(WEBM_ALL_STATES)
+    for (const [k, val] of Object.entries(obj.states as Record<string, unknown>)) {
+      if (!allowed.has(k)) continue
+      const list = typeof val === "string" ? [val] : Array.isArray(val) ? val : null
+      if (!list || !list.every((u) => typeof u === "string")) {
+        throw new Error(`市场响应字段类型错误：petBody.states.${k} 期望 string[]`)
+      }
+      if (list.length > 0) states[k as WebmState] = list
+    }
+  }
+  const extras = parseTags(obj.extras)
+  return { states, extras }
+}
+
 export function parseSummary(v: unknown): MarketCharacterSummary {
   if (typeof v !== "object" || v === null) throw new Error("市场响应格式错误：列表项不是对象")
   const o = v as Record<string, unknown>
@@ -139,6 +185,9 @@ export function parseSummary(v: unknown): MarketCharacterSummary {
     description: strOrEmpty(o.description),
     author: str(o.author),
     coverUrl: strOrNull(o.coverUrl),
+    bodyType: parseBodyType(o.bodyType),
+    coverImageUrl: optStrOrNull(o.coverImageUrl),
+    idleVideoUrl: optStrOrNull(o.idleVideoUrl),
     tags: parseTags(o.tags),
     lang: str(o.lang),
     eventCount: num(o.eventCount),
@@ -208,6 +257,7 @@ export function parseDetailData(v: unknown): MarketCharacterDetail {
     ...parseSummary(d),
     events: parseEvents(d.events),
     spritesheetUrl: strOrNull(d.spritesheetUrl),
+    petBody: parseMarketPetBody(d.petBody),
     // 契约必填字段（可为 null）：缺键说明服务端没同步到 v4，按格式错误抛出而不是静默当 null
     persona: strOrNull(d.persona),
   }

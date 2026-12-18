@@ -1,4 +1,5 @@
 import { PetAvatar } from "@/components/pet-avatar"
+import type { PetBodyDescriptor } from "@/shared/pet"
 
 /**
  * 顶栏左侧的角色头像：圆形图集首帧 + 主题色光环。
@@ -9,14 +10,16 @@ import { PetAvatar } from "@/components/pet-avatar"
  */
 export function CharacterAvatar({
   sheetUrl,
+  petBody,
   name,
 }: {
   sheetUrl: string | null
+  petBody?: PetBodyDescriptor | null
   name: string
 }) {
   return (
     <div className="relative size-10 shrink-0 overflow-hidden rounded-full bg-card ring-2 ring-primary/50 ring-offset-2 ring-offset-background">
-      <PetAvatar url={sheetUrl} name={name} />
+      <PetAvatar url={sheetUrl} petBody={petBody} name={name} />
     </div>
   )
 }

@@ -1,25 +1,40 @@
 import * as React from "react"
 
 import { usePetAvatar } from "@/lib/use-pet-sheet"
+import type { PetBodyDescriptor } from "@/shared/pet"
 
 /**
- * 小尺寸角色头像（侧边栏 28–32px、聊天顶栏 40px）：图集 idle 首帧的 96px 缩略图。
- *
- * 别换回 `PetPreview`：那会为同一个 URL 再解一遍整张图集（本机 4608×5616 解完约 100MB），
- * 而侧边栏早已按显示尺寸解好了一份。共用 `loadPetAvatar` 的缓存，点进角色时头像才算「同源」。
+ * 小尺寸角色头像（侧边栏 28–32px、聊天顶栏 40px）：
+ * - PetDex：图集 idle 首帧的 96px 缩略图（共用 `loadPetAvatar` 缓存）
+ * - WebM：直接展示静态 `coverUrl`（`<img>`，零 `<video>` 开销）
  */
 export function PetAvatar({
   url,
+  petBody,
   name,
   enabled = true,
 }: {
   /** `tomo-res://` 图集 URL；null = 没有身体，显示首字占位 */
   url: string | null
+  /** 统一身体描述符（WebM 时直接消费 coverUrl） */
+  petBody?: PetBodyDescriptor | null
   name: string
   /** 允许开始加载（侧边栏的视口门控）；只影响是否发请求，文案仍按真实 url 判定 */
   enabled?: boolean
 }) {
-  const { bitmap, error } = usePetAvatar(enabled ? url : null)
+  const coverUrl = petBody?.kind === "webm" ? petBody.coverUrl : null
+  const { bitmap, error } = usePetAvatar(coverUrl ? null : enabled ? url : null)
+
+  if (coverUrl) {
+    return (
+      <img
+        src={enabled ? coverUrl : undefined}
+        alt={`${name} 的宠物`}
+        className="block size-full object-contain"
+      />
+    )
+  }
+
   if (bitmap) return <Thumbnail bitmap={bitmap} name={name} />
   const missing = url === null
   return (

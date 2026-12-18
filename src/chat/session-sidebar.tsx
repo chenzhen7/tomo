@@ -261,6 +261,7 @@ function SidebarAvatar({
     >
       <PetAvatar
         url={character.petSheetUrl}
+        petBody={character.petBody}
         name={character.name}
         enabled={nearView}
       />

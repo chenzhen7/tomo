@@ -56,45 +56,57 @@ const CARD_SHEET_WIDTH = 1536
  */
 const tintCache = new Map<string, Promise<CharacterTheme | null>>()
 
-function sampleTint(sheetUrl: string): Promise<CharacterTheme | null> {
-  const cached = tintCache.get(sheetUrl)
-  if (cached) return cached
-  const task = loadPetSheet(sheetUrl, "sheet", {
-    pixelAccess: true,
-    decodeWidth: CARD_SHEET_WIDTH,
+function loadCoverImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = "anonymous"
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error(`加载封面失败：${url}`))
+    img.src = url
   })
-    .then((sheet) => sampleCharacterTheme(sheet.image))
-    .catch((err: unknown) => {
-      tintCache.delete(sheetUrl)
-      throw err
-    })
-  tintCache.set(sheetUrl, task)
+}
+
+function sampleTint(sourceUrl: string, isCover = false): Promise<CharacterTheme | null> {
+  const cached = tintCache.get(sourceUrl)
+  if (cached) return cached
+  const task = (
+    isCover
+      ? loadCoverImage(sourceUrl).then((img) => sampleCharacterTheme(img))
+      : loadPetSheet(sourceUrl, "sheet", {
+          pixelAccess: true,
+          decodeWidth: CARD_SHEET_WIDTH,
+        }).then((sheet) => sampleCharacterTheme(sheet.image))
+  ).catch((err: unknown) => {
+    tintCache.delete(sourceUrl)
+    throw err
+  })
+  tintCache.set(sourceUrl, task)
   return task
 }
 
-function useCharacterTint(sheetUrl: string | null): CharacterTheme | null {
+function useCharacterTint(sourceUrl: string | null, isCover = false): CharacterTheme | null {
   const [sampled, setSampled] = React.useState<{
     url: string
     theme: CharacterTheme | null
   } | null>(null)
 
   React.useEffect(() => {
-    if (sheetUrl === null) return
+    if (sourceUrl === null) return
     let cancelled = false
-    void sampleTint(sheetUrl)
+    void sampleTint(sourceUrl, isCover)
       .then((theme) => {
-        if (!cancelled) setSampled({ url: sheetUrl, theme })
+        if (!cancelled) setSampled({ url: sourceUrl, theme })
       })
       .catch((err: unknown) => {
-        console.error(`[characters] 提取角色主题色失败: ${sheetUrl}`, err)
+        console.error(`[characters] 提取角色主题色失败: ${sourceUrl}`, err)
       })
     return () => {
       cancelled = true
     }
-  }, [sheetUrl])
+  }, [sourceUrl, isCover])
 
   // 带上 URL 一起判：换图集时旧的采样结果不能继续用
-  return sampled !== null && sampled.url === sheetUrl ? sampled.theme : null
+  return sampled !== null && sampled.url === sourceUrl ? sampled.theme : null
 }
 
 /**
@@ -136,15 +148,17 @@ export function CharacterCard({
   // （本机 15 个角色里有 6 张 4608×5616）。进入 rootMargin 后置一次就断开，
   // 之后滚动回来直接命中 `loadPetSheet` 的模块缓存，不会重复加载
   const stageRef = React.useRef<HTMLDivElement>(null)
+  const videoRef = React.useRef<HTMLVideoElement>(null)
   const [nearView, setNearView] = React.useState(false)
+  const [inView, setInView] = React.useState(false)
   React.useEffect(() => {
     const el = stageRef.current
     if (!el) return
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return
-        setNearView(true)
-        observer.disconnect()
+        const visible = entries.some((e) => e.isIntersecting)
+        setInView(visible)
+        if (visible) setNearView(true)
       },
       { rootMargin: "200px" }
     )
@@ -152,17 +166,37 @@ export function CharacterCard({
     return () => observer.disconnect()
   }, [])
 
+  const isWebm = character.petBody?.kind === "webm"
+  const webmCoverUrl = isWebm && character.petBody?.kind === "webm" ? character.petBody.coverUrl : null
+  const webmIdleUrl =
+    isWebm && character.petBody?.kind === "webm"
+      ? (character.petBody.states.idle?.[0]?.url ?? null)
+      : null
+
+  React.useEffect(() => {
+    const video = videoRef.current
+    if (!video || !isWebm || !webmIdleUrl) return
+    if (inView) {
+      void video.play().catch((err) => {
+        console.warn("[characters] 卡片视频播放失败:", err)
+      })
+    } else {
+      video.pause()
+    }
+  }, [inView, isWebm, webmIdleUrl])
+
   // 预览与主题色采样都用 CORS、同一解码宽度：本地图集走 tomo-res（协议已回
   // Access-Control-Allow-Origin），两处同键才共用一份缩放后的解码（见 sampleTint 的说明）
-  const sheetUrl = nearView ? character.petSheetUrl : null
+  const sheetUrl = !isWebm && nearView ? character.petSheetUrl : null
   const { error } = usePetSheet(sheetUrl, "sheet", {
     pixelAccess: true,
     decodeWidth: CARD_SHEET_WIDTH,
   })
-  const broken = character.hasBody && error !== null
+  const broken = !isWebm && character.hasBody && error !== null
   const round = !character.hasBody || broken
   // 有形象时用图里真实取到的主题色；没身体 / 坏图 / 采样未完成时退回稳定色相占位
-  const tint = useCharacterTint(character.hasBody && !broken ? sheetUrl : null)
+  const tintSource = isWebm ? (nearView ? webmCoverUrl : null) : (character.hasBody && !broken ? sheetUrl : null)
+  const tint = useCharacterTint(tintSource, isWebm)
   const tintVars = tint === null ? null : characterThemeVars(tint)
   const hue = tintVars
     ? Number(tintVars["--chat-h"])
@@ -249,16 +283,36 @@ export function CharacterCard({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* 未进入视口前不挂载：挂载即触发图集请求与解码 */}
+          {/* 未进入视口前不挂载：挂载即触发图集/视频请求 */}
           {nearView && (
-            <PetPreview
-              sheetUrl={sheetUrl}
-              name={character.name}
-              animate
-              pixelAccess
-              decodeWidth={CARD_SHEET_WIDTH}
-              className={round ? "mb-4 size-16" : "mb-2 h-28 w-[103px]"}
-            />
+            isWebm ? (
+              webmIdleUrl ? (
+                <video
+                  ref={videoRef}
+                  src={webmIdleUrl}
+                  poster={webmCoverUrl ?? undefined}
+                  muted
+                  loop
+                  playsInline
+                  className="mb-2 h-28 w-[103px] object-contain"
+                />
+              ) : (
+                <img
+                  src={webmCoverUrl ?? undefined}
+                  alt={character.name}
+                  className="mb-2 h-28 w-[103px] object-contain"
+                />
+              )
+            ) : (
+              <PetPreview
+                sheetUrl={sheetUrl}
+                name={character.name}
+                animate
+                pixelAccess
+                decodeWidth={CARD_SHEET_WIDTH}
+                className={round ? "mb-4 size-16" : "mb-2 h-28 w-[103px]"}
+              />
+            )
           )}
         </div>
 

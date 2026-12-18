@@ -21,19 +21,31 @@ const SAMPLE_DECODE_WIDTH = 1536
  */
 const cache = new Map<string, Promise<CharacterTheme | null>>()
 
-function themeOf(sheetUrl: string): Promise<CharacterTheme | null> {
-  const cached = cache.get(sheetUrl)
-  if (cached) return cached
-  const task = loadPetSheet(sheetUrl, "sheet", {
-    pixelAccess: true,
-    decodeWidth: SAMPLE_DECODE_WIDTH,
+function loadCoverImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.crossOrigin = "anonymous"
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error(`加载封面失败：${url}`))
+    img.src = url
   })
-    .then((sheet) => sampleCharacterTheme(sheet.image))
-    .catch((err: unknown) => {
-      cache.delete(sheetUrl)
-      throw err
-    })
-  cache.set(sheetUrl, task)
+}
+
+function themeOf(sourceUrl: string, isCover: boolean): Promise<CharacterTheme | null> {
+  const cached = cache.get(sourceUrl)
+  if (cached) return cached
+  const task = (
+    isCover
+      ? loadCoverImage(sourceUrl).then((img) => sampleCharacterTheme(img))
+      : loadPetSheet(sourceUrl, "sheet", {
+          pixelAccess: true,
+          decodeWidth: SAMPLE_DECODE_WIDTH,
+        }).then((sheet) => sampleCharacterTheme(sheet.image))
+  ).catch((err: unknown) => {
+    cache.delete(sourceUrl)
+    throw err
+  })
+  cache.set(sourceUrl, task)
   return task
 }
 
@@ -49,7 +61,10 @@ function themeOf(sheetUrl: string): Promise<CharacterTheme | null> {
 export function useCharacterTheme(
   sheetUrl: string | null,
   follow: boolean,
+  coverUrl: string | null = null,
 ): void {
+  const sourceUrl = coverUrl ?? sheetUrl
+  const isCover = coverUrl !== null
   React.useEffect(() => {
     const root = document.documentElement
     let cancelled = false
@@ -68,23 +83,23 @@ export function useCharacterTheme(
     }
 
     // 没有身体：没有可采样的东西，直接用默认色
-    if (sheetUrl === null) {
+    if (sourceUrl === null) {
       apply(DEFAULT_CHARACTER_THEME)
       return
     }
 
-    void themeOf(sheetUrl)
+    void themeOf(sourceUrl, isCover)
       .then((theme) => {
         if (!cancelled) apply(theme ?? DEFAULT_CHARACTER_THEME)
       })
       .catch((err: unknown) => {
         // 图集坏掉由 PetPreview 渲染成可见的坏图状态；主题这边退回默认色，但必须留痕
-        console.error(`[chat] 提取角色主题色失败，回退默认色: ${sheetUrl}`, err)
+        console.error(`[chat] 提取角色主题色失败，回退默认色: ${sourceUrl}`, err)
         if (!cancelled) apply(DEFAULT_CHARACTER_THEME)
       })
 
     return () => {
       cancelled = true
     }
-  }, [sheetUrl, follow])
+  }, [sourceUrl, isCover, follow])
 }
