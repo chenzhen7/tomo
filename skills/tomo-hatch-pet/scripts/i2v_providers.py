@@ -215,6 +215,26 @@ class I2VResult:
     remote_url: Optional[str] = None
 
 
+def _join_endpoint(base_url: str, route: str, *, strip_prefix: str = "") -> str:
+    """拼接中转或官方 Base URL 与接口路径，容忍用户顺手带上末尾版本号（如 /v1 或 /api/v1）。"""
+    cleaned = base_url.rstrip("/")
+    if strip_prefix and cleaned.endswith(strip_prefix):
+        cleaned = cleaned[: -len(strip_prefix)].rstrip("/")
+    return f"{cleaned}{route}"
+
+
+def _ensure_veo_base(base_url: str) -> str:
+    """若中转只填了主机根域名（无路径），自动补 `/v1beta`；已带 `/v1beta`、`/v1` 或自定义前缀则保留原样。"""
+    cleaned = base_url.rstrip("/")
+    parsed = urllib.parse.urlparse(cleaned)
+    if parsed.path in ("", "/"):
+        return f"{cleaned}/v1beta"
+    return cleaned
+
+
+COMMON_BASE_ENVS: Tuple[str, ...] = ("I2V_BASE_URL", "TOMO_I2V_BASE_URL")
+
+
 class I2VProvider(ABC):
     """图生视频后端统一抽象基类。"""
 
@@ -232,8 +252,17 @@ class I2VProvider(ABC):
     notes: str = ""
 
     def resolve_base_url(self, override: Optional[str] = None) -> str:
-        raw = override or (os.environ.get(self.base_env) if self.base_env else "") or self.default_base
-        return raw.rstrip("/")
+        """优先级：--base-url > 厂商专属 *_BASE_URL > 通用中转 I2V_BASE_URL / TOMO_I2V_BASE_URL > 官方默认。"""
+        candidates = [
+            override or "",
+            os.environ.get(self.base_env, "") if self.base_env else "",
+            *(os.environ.get(k, "") for k in COMMON_BASE_ENVS),
+            self.default_base,
+        ]
+        for raw in candidates:
+            if raw and raw.strip():
+                return raw.strip().rstrip("/")
+        return self.default_base.rstrip("/")
 
     def resolve_model(self, req: I2VRequest) -> str:
         return req.model or self.default_model
@@ -251,6 +280,8 @@ class I2VProvider(ABC):
             "configured": self.is_configured(),
             "envKeys": list(self.env_keys),
             "missingEnv": self.missing_env(),
+            "baseEnv": self.base_env,
+            "commonBaseEnvs": list(COMMON_BASE_ENVS),
             "baseUrl": self.resolve_base_url(),
             "defaultModel": self.default_model,
             "defaultDuration": self.default_duration,
@@ -404,7 +435,12 @@ class MiniMaxI2VProvider(I2VProvider):
         if req.last_frame_path:
             _, _, last_uri = encode_image_base64(req.last_frame_path)
             body["last_frame_image"] = last_uri
-        data = http_json("POST", f"{base_url}/v1/video_generation", headers=self._headers(), payload=body)
+        data = http_json(
+            "POST",
+            _join_endpoint(base_url, "/v1/video_generation", strip_prefix="/v1"),
+            headers=self._headers(),
+            payload=body,
+        )
         self._check_base_resp(data, "提交视频任务")
         task_id = data.get("task_id")
         if not task_id:
@@ -412,7 +448,7 @@ class MiniMaxI2VProvider(I2VProvider):
         return str(task_id)
 
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
-        url = f"{base_url}/v1/query/video_generation?task_id={_quote(task_id)}"
+        url = _join_endpoint(base_url, f"/v1/query/video_generation?task_id={_quote(task_id)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
         self._check_base_resp(data, "查询任务")
         status = str(data.get("status") or "")
@@ -425,7 +461,7 @@ class MiniMaxI2VProvider(I2VProvider):
         return "pending", None, None
 
     def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
-        url = f"{base_url}/v1/files/retrieve?file_id={_quote(ref)}"
+        url = _join_endpoint(base_url, f"/v1/files/retrieve?file_id={_quote(ref)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
         self._check_base_resp(data, "取回视频文件")
         file_obj = data.get("file") if isinstance(data.get("file"), dict) else {}
@@ -484,7 +520,7 @@ class WanI2VProvider(I2VProvider):
         }
         data = http_json(
             "POST",
-            f"{base_url}/api/v1/services/aigc/video-generation/video-synthesis",
+            _join_endpoint(base_url, "/api/v1/services/aigc/video-generation/video-synthesis", strip_prefix="/api/v1"),
             headers=self._headers(async_submit=True),
             payload=body,
         )
@@ -495,7 +531,7 @@ class WanI2VProvider(I2VProvider):
         return str(task_id)
 
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
-        url = f"{base_url}/api/v1/tasks/{_quote(task_id)}"
+        url = _join_endpoint(base_url, f"/api/v1/tasks/{_quote(task_id)}", strip_prefix="/api/v1")
         data = http_json("GET", url, headers=self._headers(async_submit=False))
         out = data.get("output") if isinstance(data.get("output"), dict) else {}
         status = str(out.get("task_status") or "").upper()
@@ -555,7 +591,12 @@ class KlingI2VProvider(I2VProvider):
             tail_b64, _, _ = encode_image_base64(req.last_frame_path)
             body["image_tail"] = tail_b64
 
-        data = http_json("POST", f"{base_url}/v1/videos/image2video", headers=self._headers(), payload=body)
+        data = http_json(
+            "POST",
+            _join_endpoint(base_url, "/v1/videos/image2video", strip_prefix="/v1"),
+            headers=self._headers(),
+            payload=body,
+        )
         if data.get("code") not in (None, 0):
             raise RuntimeError(f"[kling] 提交任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
         task_id = ((data.get("data") or {}).get("task_id"))
@@ -564,7 +605,7 @@ class KlingI2VProvider(I2VProvider):
         return str(task_id)
 
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
-        url = f"{base_url}/v1/videos/image2video/{_quote(task_id)}"
+        url = _join_endpoint(base_url, f"/v1/videos/image2video/{_quote(task_id)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
         if data.get("code") not in (None, 0):
             raise RuntimeError(f"[kling] 查询任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
@@ -626,7 +667,8 @@ class VeoI2VProvider(I2VProvider):
             },
         }
         model = self.resolve_model(req)
-        url = f"{base_url}/models/{_quote(model)}:predictLongRunning"
+        api_base = _ensure_veo_base(base_url)
+        url = f"{api_base}/models/{_quote(model)}:predictLongRunning"
         data = http_json("POST", url, headers=self._headers(), payload=body)
         op_name = data.get("name")
         if not op_name:
@@ -634,8 +676,16 @@ class VeoI2VProvider(I2VProvider):
         return str(op_name)
 
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        api_base = _ensure_veo_base(base_url)
         op_path = task_id.lstrip("/")
-        data = http_json("GET", f"{base_url}/{op_path}", headers=self._headers())
+        # 若中转把自定义路径前缀一起写进 operation name，避免与 api_base 前缀重复拼接
+        parsed_base_path = urllib.parse.urlparse(api_base).path.strip("/")
+        if parsed_base_path and op_path.startswith(parsed_base_path + "/"):
+            root_origin = api_base[: len(api_base) - len(parsed_base_path) - 1]
+            poll_url = f"{root_origin}/{op_path}"
+        else:
+            poll_url = f"{api_base}/{op_path}"
+        data = http_json("GET", poll_url, headers=self._headers())
         err = data.get("error")
         if isinstance(err, dict):
             return "failed", None, str(err.get("message") or _brief(err))
@@ -650,4 +700,6 @@ class VeoI2VProvider(I2VProvider):
         return "succeeded", str(uri) if uri else None, None
 
     def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
-        return ref, self._headers()
+        if ref.startswith(("http://", "https://")):
+            return ref, self._headers()
+        return f"{_ensure_veo_base(base_url)}/{ref.lstrip('/')}", self._headers()

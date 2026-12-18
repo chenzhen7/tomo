@@ -221,6 +221,29 @@ class I2VProviderTests(unittest.TestCase):
         self.assertEqual(res.task_id, "operations/veo-op-7")
         self.assertEqual(out.read_bytes(), b"VEO_MP4")
 
+    def test_relay_base_url_priority_and_path_normalization(self) -> None:
+        p = i2v_providers.get_provider("minimax")
+        with mock.patch.dict(
+            os.environ,
+            {"MINIMAX_BASE_URL": "", "I2V_BASE_URL": "https://relay.example.com/v1/", "TOMO_I2V_BASE_URL": "https://fallback.example.com"},
+            clear=False,
+        ):
+            self.assertEqual(p.resolve_base_url(), "https://relay.example.com/v1")
+            self.assertEqual(
+                i2v_providers._join_endpoint(p.resolve_base_url(), "/v1/video_generation", strip_prefix="/v1"),
+                "https://relay.example.com/v1/video_generation",
+            )
+            with mock.patch.dict(os.environ, {"MINIMAX_BASE_URL": "https://vendor.example.com"}, clear=False):
+                self.assertEqual(p.resolve_base_url(), "https://vendor.example.com")
+                self.assertEqual(p.resolve_base_url("https://cli.example.com/"), "https://cli.example.com")
+
+        self.assertEqual(i2v_providers._ensure_veo_base("https://relay.example.com"), "https://relay.example.com/v1beta")
+        self.assertEqual(i2v_providers._ensure_veo_base("https://relay.example.com/proxy/gemini"), "https://relay.example.com/proxy/gemini")
+        self.assertEqual(
+            i2v_providers._join_endpoint("https://relay.example.com/api/v1", "/api/v1/tasks/1", strip_prefix="/api/v1"),
+            "https://relay.example.com/api/v1/tasks/1",
+        )
+
     def test_custom_provider_registration_interface(self) -> None:
         @i2v_providers.register_provider
         class _DummyCustomProvider(i2v_providers.I2VProvider):

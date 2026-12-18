@@ -32,12 +32,14 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 <py> <skill>/scripts/i2v.py check
 ```
 
-| 后端 ID | 厂商 / 模型系列 | 所需环境变量 | 默认模型 | 备注 |
-|---|---|---|---|---|
-| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MiniMax-Hailuo-2.3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；支持首尾帧闭环；海外 Key 可设 `MINIMAX_BASE_URL=https://api.minimax.io` |
-| `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `wan2.6-i2v` | 国内直连稳定，支持 `wan2.6-i2v-flash` / `wan2.5-i2v-preview` / `wan2.2-i2v-plus` 等；新加坡区设 `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com` |
-| `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `kling-v2-6` | 人物动作与角色一致性稳，支持 `image_tail` 首尾帧闭环；`--resolution` 可传 `std` / `pro` |
-| `veo` | Google Gemini Veo | `GEMINI_API_KEY` | `veo-3.1-generate-preview` | 画幅固定 `9:16` / `16:9`，脚本自动铺 9:16 纯色幕布并无损裁回 `12:13`；需代理访问 |
+| 后端 ID | 厂商 / 模型系列 | 密钥环境变量 | Base URL 环境变量（中转/多区域） | 默认模型 | 备注 |
+|---|---|---|---|---|---|
+| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` | `MiniMax-Hailuo-2.3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；支持首尾帧闭环；海外默认可设 `https://api.minimax.io` |
+| `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `DASHSCOPE_BASE_URL` | `wan2.6-i2v` | 国内直连稳定，支持 `wan2.6-i2v-flash` / `wan2.5-i2v-preview` / `wan2.2-i2v-plus` 等；新加坡区可设 `https://dashscope-intl.aliyuncs.com` |
+| `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `KLING_BASE_URL` | `kling-v2-6` | 人物动作与角色一致性稳，支持 `image_tail` 首尾帧闭环；`--resolution` 可传 `std` / `pro` |
+| `veo` | Google Gemini Veo | `GEMINI_API_KEY` | `GEMINI_BASE_URL` | `veo-3.1-generate-preview` | 画幅固定 `9:16` / `16:9`，脚本自动铺 9:16 纯色幕布并无损裁回 `12:13`；支持官方代理或中转 |
+
+> **统一中转环境变量**：所有后端均按 `--base-url` ＞ 厂商专属 `*_BASE_URL` ＞ 通用 `I2V_BASE_URL`（或 `TOMO_I2V_BASE_URL`）＞ 官方默认地址的顺序解析，末尾是否带 `/v1`、`/api/v1` 或 `/v1beta` 都会自动规整。
 
 选定逻辑（不静默替用户决定付费后端）：
 - 仅有 1 家已配置 Key → 告知默认模型后直接使用；
