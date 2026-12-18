@@ -1,103 +1,86 @@
 # 契约快照
 
-本文件是 tomo 角色包格式的**快照**，让本 skill 在没有 tomo 仓库的机器上也能自洽。它**只是引用**，不是事实源——真正的实现是 tomo 应用本身（`CharacterArchiveService` 与渲染进程）。若两者不一致，以 tomo 应用为准，并在本文件与 `SKILL.md` 里更正。
+本文件是 tomo 角色包格式（`v5` / `tomo-webm`）的**快照**，让本 skill 在没有 tomo 仓库的机器上也能自洽。真正的权威实现位于 tomo 应用与市场服务端。
 
-> **白名单的唯一事实源是 `SKILL.md` 步骤③ 的那张事件表**（连同音频扩展名）。本文件只讲规则、不重抄清单——抄一份就多一处会漂移的地方。
+> **白名单的唯一事实源是 `SKILL.md` 步骤③ 的事件表**（连同音频扩展名）。本文件只讲包结构与校验规则。
 
 ---
 
 ## 1. 白名单
 
 | 是什么 | 权威值在哪 | 说明 |
-|--------|-----------|------|
-| 可绑语音的抽象事件（8 个） | `SKILL.md` 步骤③ 的事件表 | 脚本里**不带**这份名单，写错本地不会报错——要到 tomo 导入时才被拒 |
-| 音频扩展名（8 个） | `SKILL.md` 步骤③ 的字段说明 | 音频**不转码、不裁剪**，你给什么格式就落什么格式 |
-| 图集条目名 | 见下方 §5 | `spritesheet.webp` 或 `spritesheet.png`，**只能留一个** |
+|---|---|---|
+| 可绑语音的抽象事件（8 个） | `SKILL.md` 步骤③ 的事件表 | 写错事件名会在 tomo 导入与上传时被拒绝 |
+| 音频扩展名（8 个） | `SKILL.md` 步骤③ 的字段说明 | 音频原样入包，不转码不裁剪 |
+| 身体段格式 | 见下方 §5 | `tomo-webm`：`pet.json` + `cover.(webp\|png)` + `states/*.webm` |
 
-**另外 8 个抽象事件不可绑语音**（`post-tool-use` / `file-edited` / `task-created` / `subagent-start` / `subagent-stop` / `pre-compact` / `post-compact` / `session-error`）：它们只驱动桌宠状态。带这些事件的包会被 tomo 导入与市场上传**双双拒绝**——但 `pack.py` 拦不住（它不带这份名单），所以两张清单都只能由照着 `SKILL.md` 写的你来守住。
+另外 8 个只驱动桌宠状态、不可绑语音的抽象事件为：`post-tool-use`、`file-edited`、`task-created`、`subagent-start`、`subagent-stop`、`pre-compact`、`post-compact`、`session-error`。带有这些事件语音的包会被导入与上传拒绝。
 
-## 2. 包结构
+## 2. 包结构（`v5`）
 
 ```text
 <角色名>.zip                     # 标准 ZIP，未压缩（level: 0）
-├── pet.json                     # 身体段（可选——见 §4）
-├── spritesheet.(webp|png)       # 身体段（与 pet.json 同进同出）
-├── persona.txt                  # 人格提示词（v4 可选；有就入包）
-├── manifest.json                # 必需：由 pack.py 生成
+├── pet.json                     # 身体段：声明 "format": "tomo-webm"
+├── cover.webp                   # 身体段：静态锚点图（亦接受 cover.png）
+├── states/                      # 身体段：透明通道 VP9 WebM（yuva420p）
+│   ├── idle.webm
+│   ├── running.webm
+│   ├── jumping.webm
+│   ├── waving.webm
+│   ├── waiting.webm
+│   ├── failed.webm
+│   ├── dragging.webm
+│   ├── review.webm              # 可选
+│   └── extra-*.webm             # 可选额外互动动作
+├── persona.txt                  # 人格提示词（可选；有就入包）
+├── manifest.json                # 必需：由 pack.py 生成（version: 5）
 └── audio/<音频条目>              # 必需：至少 1 条
 ```
 
-- 整个包由 `pack.py` 一步产出，条目**只会有上面这五类**（`dialogue.json` 与 `out/` 都不可能被卷进去）
-- 身体段的两个文件在**根级**，不能套一层目录
-- `audio/` 是约定目录，条目是**裸文件名**（拒绝路径与穿越）
-- 单个包 ≤ 200MB（**服务端上传**的限制；本地导入不限，`pack.py` 超限只提醒不拦）
-- **导入侧不看文件后缀**：`.zip` 与 1.0 时代的 `.tomochar` 都认，按包内内容分派——所以文件名怎么叫都不影响导入
+- 整个包由 `pack.py` 一步产出（`dialogue.json` 与 `out/` 不会进包）
+- `pet.json`、`manifest.json`、`cover.*`、`persona.txt` 必须位于 ZIP **根级**，不能套一层目录
+- `audio/` 下的条目引用必须是**裸文件名**（拒绝路径与穿越）
+- 单个包 ≤ 200MB（服务端上传上限；本地导入不限，`pack.py` 超限时打印提醒）
 
-> ⚠️ **别先解压再重新压缩**。资源管理器会把它当普通压缩包，解压再压极易多套一层目录（条目变成 `<角色名>/manifest.json`），导入会以「既没有 manifest.json，也没有 pet.json」拒绝——那个报错看不出真正的原因是层级。
+## 3. `manifest.json`
 
-## 3. manifest.json
-
-`pack.py` 会写这个文件，你不用手写。形状：
+`pack.py` 自动生成该文件，形状如下：
 
 ```json
 {
   "format": "tomochar",
-  "version": 4,
+  "version": 5,
   "name": "<角色名>",
   "exportedAt": "<ISO 时间>",
   "events": [{ "event": "<抽象事件名>", "audios": [{ "file": "<audio/ 下的文件名>", "label": "<原台词>" }] }]
 }
 ```
 
-- `format` 恒为 `"tomochar"`——格式标识符，与文件后缀无关，包文件就叫 `.zip`；市场上传也校验它
-- `version` 必须是 `4`（服务端只收 v4；客户端导入仍兼容 v2/v3）
-- 没有 `mainAgent`、没有 `body` 字段：事件名天然跨 Agent 通用；身体的有无由包内文件本身表达
-- `persona.txt` **不写进 manifest**：它在根级、可缺省；只有 v4 包可以带它，v2/v3 出现它会被导入侧拒绝
+- `format` 恒为 `"tomochar"`，`version` 恒为 `5`
+- 不携带 `mainAgent` 字段：事件名天然跨 Agent 通用
+- `persona.txt` 不写进 manifest，在包根级按可选文本读取
 
-### persona.txt（v4 可选）
+### `persona.txt`（可选）
 
-根级 `persona.txt` 是角色的人格提示词：UTF-8，内容直接作为聊天系统提示词。不存在、空白或 trim 后为空 = 没有自定义人格，聊天回退内核提示词。
+- 编码必须为合法 UTF-8；trim 后为空视作未提供
+- 上限 **10,000 字符**（UTF-16 编码单元，与 Java `String.length()` 同口径）；超限拒绝
+- 市场详情页按 `【小节】` 与 `-` 列表解析展示
 
-- 上限 **10,000 字符**（UTF-16 编码单元，与 Java `String.length()` 同口径）；超限拒绝，不截断
-- 必须是合法 UTF-8；非法字节拒绝，不做替换字符兜底
-- 只在 v4 包里合法；v2/v3 出现它视为包被改过或版本号写错，导入侧明确拒绝
-- 客户端的 CCv2/V3 角色卡导入会按固定小标题把它转写成纯文本；纯角色卡本身不是角色包
-- 市场详情页展示这段文本，`null` 时整块隐藏
-
-## 4. 完整性与容忍度：导入松、导出严
+## 4. 完整性与容忍度
 
 | 方向 | 要求 |
-|------|------|
-| **本地导入** | 允许**只有身体**，也允许**只有语音**；两者都缺 → 拒绝（只有 `persona.txt` 也拒绝）。音频缺事件也不拦（缺的那个场景哑掉而已） |
-| **分享 / 上架市场** | **必须三件齐**：`pet.json` + `spritesheet.(webp\|png)` + **8 个可绑事件各至少一条音频**；`persona.txt` 可选，缺了聊天使用内核提示词 |
+|---|---|
+| **本地导入** | 允许只有语音、或仅有身体；两者都缺则拒绝。语音缺部分事件也可本地导入使用 |
+| **分享 / 上架市场** | 必须两件齐备：**完整 `tomo-webm` 身体**（`pet.json` + `cover.(webp\|png)` + `6+1` 核心动作 `.webm`）+ **8 个可绑事件各至少一条音频**；`persona.txt` 可选 |
 
-理由：导入是「我拿到什么就先用什么」，导出是「产出要分享给他人的对象」——半成品会污染市场，也会让下一个用户拿到一个"什么都干不了"的包。
+## 5. `tomo-webm` 身体段规格
 
-**身体段只在一半 → 一律拒绝**（有 `pet.json` 没图集，或有图集没 `pet.json`），因为单个文件表达不出任何东西。这也是 `pack.py` 会拦的一条硬错误；同一条里它还拦「两种图集扩展名并存」与「文件名大小写不符」（导入侧按精确名字找 `pet.json` / `spritesheet.webp`，Windows 上看着是同一个文件、进包后却等同于不存在）。
-
-## 5. PetDex 图集规格（身体段）
-
-`pet.json` + `spritesheet.(webp|png)` 就是 PetDex 的标准形态，tomo 直接读：
-
-- **8 列**（列 = 该状态内的帧序号）
-- **行 = 状态**，第 0 行起依次是：
-  `idle` / `running-right` / `running-left` / `waving` / `jumping` / `failed` / `waiting` / `running` / `review`
-- **至少 9 行**；v2 图集是 8×11（多出的两行是朝向），tomo 不读但**合法**
-- 单帧 **192×208**，或它的整数倍缩放
-- 帧宽 = 图宽 ÷ 8；帧高 = 帧宽 × 208/192；行数 = 图高 ÷ 帧高——三者都要整除，且行数 ≥ 9
-
-**图集几何由 tomo 的渲染进程当唯一裁判。** `pack.py` **不解码图片**、不判几何（Python 标准库没有图像解码能力，装的又是 Electron 都不支持的 webp），也不判画质——尺寸对不对要到应用里才知道，不合规的图集在宠物栏会显示明确的坏图原因。**9 行的动作对不对更没有机器判据，只能人看**：进详情页宠物栏把 9 个状态逐个切一遍（`running` 别是站着、`failed` 别是开心）。
-
-## 6. 上架市场门槛
-
-两道，缺任一都会被服务端拒绝（`pack.py` **不拦**这两条——它是本地能用的标准，不是分享的标准）：
-
-1. **身体段齐备**：`pet.json` + `spritesheet.(webp|png)`
-2. **8 个可绑事件各至少一条音频**——口径是**逐事件**，不是"总共 ≥1 条"。缺哪个事件，下载方就在那个场景哑掉。
-
-**人格不是上架门槛**：v4 的 `persona.txt` 可选，缺了服务端照收，聊天回退内核提示词。默认写人格是 skill 的质量要求，不是包格式的硬性约束。
-
-另有两件与服务端有关、但不在本 skill 流程内的事（上传在网站上做）：
-
-- 服务端会**逐事件点名**还缺哪些语音
-- 服务端会解码图集裁封面（图集第一行 = idle 行），几何不合规在这里也会被拒——判据与客户端渲染器同一套
+- `pet.json` 必须声明 `"format": "tomo-webm"`、`"version": 1`、`"cover": "cover.(webp|png)"`、`"states": {...}`，可选 `"name"` 与 `"extras": [...]`
+- **6 + 1 必选核心动作**：`idle`、`running`、`jumping`、`waving`、`waiting`、`failed`、`dragging`（`review` 可选；每态支持单路径或 ≤ 8 个变体数组；`extras` 最多 16 个）
+- **WebM 容器校验**：
+  - `DocType === "webm"`
+  - `CodecID === "V_VP9"`
+  - `AlphaMode === 1`（`yuva420p` 透明通道）
+  - 分辨率 `128–1920`、时长 `300ms–15,000ms`
+  - 单 `.webm` ≤ `10MB`，`cover` ≤ `5MB`
+  - 同包内 `cover` 与所有 `.webm` 宽高比误差 `<= 1%`（推荐 `384×416` 或 `576×624`，`12:13` 比例）

@@ -164,4 +164,56 @@ describe("MakerToolsService", () => {
     expect(view.agents[0]).toEqual({ agent: "claude-code", skillDir: a.skillDir, status: "current" })
     expect(view.agents[1]).toEqual({ agent: "codex", skillDir: b.skillDir, status: "not-installed" })
   })
+
+  it("syncOnAppUpdate：同版本常规重启不覆盖用户本地修改，仅应用更新时覆盖已安装 differs 目录", () => {
+    const installed = makeAdapter("agent-installed")
+    const untouched = makeAdapter("agent-uninstalled")
+    const service = makeService()
+    const registry: AgentRegistry = new Map([
+      ["claude-code", installed],
+      ["codex", untouched],
+    ])
+    service.install(registry, "claude-code")
+
+    const customFile = path.join(installed.skillDir, "make-character", "SKILL.md")
+    fs.writeFileSync(customFile, "# user customized\n")
+    expect(service.statusOf(installed.skillDir)).toBe("differs")
+
+    // 版本一致（常规启动）：跳过同步，用户自定义内容保留
+    expect(service.syncOnAppUpdate(registry, "9.9.9-test")).toBe(false)
+    expect(fs.readFileSync(customFile, "utf8")).toBe("# user customized\n")
+    expect(service.statusOf(untouched.skillDir)).toBe("not-installed")
+
+    // 版本变化或首次迁入版本戳（应用更新）：覆盖已安装 differs 目录，仍跳过未安装 Agent
+    expect(service.syncOnAppUpdate(registry, "9.9.8-old")).toBe(true)
+    expect(service.statusOf(installed.skillDir)).toBe("current")
+    expect(service.statusOf(untouched.skillDir)).toBe("not-installed")
+  })
+
+  it("syncOnAppUpdate：单个 Agent 覆盖失败时返回 false 以便下次启动重试，且不阻塞其余 Agent", () => {
+    const a = makeAdapter("agent-a")
+    const b = makeAdapter("agent-b")
+    const service = makeService()
+    service.install(new Map([["claude-code", a], ["codex", b]]), "claude-code")
+    service.install(new Map([["claude-code", a], ["codex", b]]), "codex")
+    fs.appendFileSync(path.join(a.skillDir, "make-character", "SKILL.md"), "x")
+    fs.appendFileSync(path.join(b.skillDir, "make-character", "SKILL.md"), "y")
+
+    const origInstall = service.install.bind(service)
+    const errors: Array<[string, unknown]> = []
+    vi.spyOn(service, "install").mockImplementation((adapters, id) => {
+      if (id === "claude-code") throw new Error("locked")
+      return origInstall(adapters, id)
+    })
+
+    const ok = service.syncOnAppUpdate(
+      new Map([["claude-code", a], ["codex", b]]),
+      null,
+      (id, err) => errors.push([id, err]),
+    )
+    expect(ok).toBe(false)
+    expect(errors).toHaveLength(1)
+    expect(errors[0][0]).toBe("claude-code")
+    expect(service.statusOf(b.skillDir)).toBe("current")
+  })
 })

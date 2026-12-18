@@ -88,6 +88,8 @@ const PET_OUTLINE_STYLE_KEY = "pet:outlineStyle"
 
 /** 开机自启的 settings key（缺省 true；2.2 起所有安装默认开启） */
 const AUTOSTART_KEY = "app:autostart"
+/** 上次随应用升级自动刷新内置制作工具 skill 的版本号 */
+const MAKER_TOOLS_SYNCED_VERSION_KEY = "makerTools:syncedVersion"
 
 // ---------- 3.0 模型配置 ----------
 
@@ -999,6 +1001,24 @@ export class SettingsRepository extends BaseRepository {
   /** 记录某用途上次选择文件所在目录（覆盖旧值） */
   setLastDir(kind: DialogKind, dir: string) {
     this.writeJson(lastDirKey(kind), dir)
+  }
+
+  /** 上次随应用更新自动同步制作工具 skill 时的应用版本；未记录过为 null */
+  getMakerToolsSyncedVersion(): string | null {
+    const raw = this.readRaw(MAKER_TOOLS_SYNCED_VERSION_KEY)
+    if (raw === null) return null
+    try {
+      const version = JSON.parse(raw) as unknown
+      return typeof version === "string" && version ? version : null
+    } catch (e) {
+      console.warn("[tomo] 制作工具同步版本记录损坏，按未同步处理：", e)
+      return null
+    }
+  }
+
+  /** 记录本次随应用更新已完成制作工具 skill 同步的应用版本 */
+  setMakerToolsSyncedVersion(version: string) {
+    this.writeJson(MAKER_TOOLS_SYNCED_VERSION_KEY, version)
   }
 
   /** 仅缺失的设置使用默认值；已存在但损坏的 JSON 必须抛错。 */

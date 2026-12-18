@@ -1,0 +1,653 @@
+#!/usr/bin/env python3
+"""i2v_providers.py — 图生视频（I2V）可插拔后端接口与官方 API 适配器（零第三方依赖）。
+
+内置 4 家官方接口：
+  - minimax : MiniMax 海螺视频（MINIMAX_API_KEY，兼容 MINIMAX_BASE_URL）
+  - wan     : 阿里云百炼 通义万相（DASHSCOPE_API_KEY，兼容 DASHSCOPE_BASE_URL）
+  - kling   : 可灵 Kling 官方接口（KLING_ACCESS_KEY + KLING_SECRET_KEY 或 KLING_API_KEY）
+  - veo     : Google Gemini Veo（GEMINI_API_KEY，兼容 GEMINI_BASE_URL）
+
+扩展新后端只需继承 `I2VProvider` 并用 `@register_provider` 注册：
+  1. 声明类属性（id / label / env_keys / default_model / default_base / ...）
+  2. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`
+  3. 若下载链接需二次换取或鉴权头，覆盖 `resolve_download(ref, base_url)`
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import shutil
+import socket
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type
+
+DEFAULT_POLL_INTERVAL = 5.0
+DEFAULT_POLL_TIMEOUT = 600.0
+HTTP_TIMEOUT = 90
+DOWNLOAD_TIMEOUT = 180
+
+PROXY_ENV_KEYS = (
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+)
+
+
+def _quote(value: Any) -> str:
+    return urllib.parse.quote(str(value), safe="")
+
+
+# ---------------------------------------------------------------- 代理与 HTTP（与 tts.py 同源）
+
+
+def proxy_status(base_url: str) -> Tuple[Optional[str], Optional[str]]:
+    """探测该 base_url 实际生效的代理地址与来源（纯字符串匹配 NO_PROXY，避免阻塞 DNS）。"""
+    parsed = urllib.parse.urlparse(base_url)
+    host = (parsed.hostname or "").lower()
+    scheme = parsed.scheme or "https"
+    no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    if host and any(
+        token.strip() == "*"
+        or (
+            token.strip()
+            and (host == token.strip().lstrip(".").lower() or host.endswith("." + token.strip().lstrip(".").lower()))
+        )
+        for token in no_proxy.split(",")
+    ):
+        return None, "命中 NO_PROXY（直连）"
+
+    proxies = urllib.request.getproxies()
+    target = proxies.get(scheme) or proxies.get("all")
+    if not target:
+        return None, None
+
+    env_hits = [k for k in PROXY_ENV_KEYS if os.environ.get(k)]
+    source = (
+        f"环境变量 {'/'.join(env_hits)}" if env_hits else "系统代理（Windows Internet 设置）"
+    )
+    return target, source
+
+
+def _brief(obj: Any, limit: int = 360) -> str:
+    text = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _format_url_error(err: urllib.error.URLError, url: str) -> str:
+    proxy, source = proxy_status(url)
+    proxy_note = f"当前代理：{proxy}（{source}）" if proxy else "当前直连（未检测到代理）"
+    return f"网络请求失败（{err.reason}）[{proxy_note}]：{url}"
+
+
+def http_json(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: int = HTTP_TIMEOUT,
+) -> Dict[str, Any]:
+    """发送 JSON HTTP 请求并解析 JSON 响应；非 2xx 或连接失败抛出带细节的 RuntimeError。"""
+    req_headers = {"Accept": "application/json", **(headers or {})}
+    data: Optional[bytes] = None
+    if payload is not None:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req_headers.setdefault("Content-Type", "application/json")
+
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as err:
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {err.code} {url}：{_brief(body)}") from None
+    except (urllib.error.URLError, socket.timeout, OSError) as err:
+        if isinstance(err, urllib.error.URLError):
+            raise RuntimeError(_format_url_error(err, url)) from None
+        raise RuntimeError(f"请求超时或网络异常：{err}（{url}）") from None
+
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        raise RuntimeError(f"响应不是合法 JSON（{url}）：{_brief(raw)}") from None
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"响应 JSON 顶层不是对象（{url}）：{_brief(parsed)}")
+    return parsed
+
+
+def http_download(
+    url: str,
+    out_path: Path,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: int = DOWNLOAD_TIMEOUT,
+) -> None:
+    """流式下载视频到临时文件后原子替换目标文件，不留下损坏半成品。"""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(out_path.suffix + ".part")
+    req = urllib.request.Request(url, headers=headers or {}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_path.open("wb") as fp:
+            shutil.copyfileobj(resp, fp)
+        if tmp_path.stat().st_size == 0:
+            raise RuntimeError(f"下载到的视频为空文件：{url}")
+        tmp_path.replace(out_path)
+    except urllib.error.HTTPError as err:
+        tmp_path.unlink(missing_ok=True)
+        body = err.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"下载视频失败 HTTP {err.code}（{url}）：{_brief(body)}") from None
+    except (urllib.error.URLError, socket.timeout, OSError) as err:
+        tmp_path.unlink(missing_ok=True)
+        if isinstance(err, urllib.error.URLError):
+            raise RuntimeError(_format_url_error(err, url)) from None
+        raise RuntimeError(f"下载视频异常：{err}（{url}）") from None
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def encode_image_base64(image_path: Path) -> Tuple[str, str, str]:
+    """读取图片返回 `(raw_base64, mime_type, data_uri)`。"""
+    raw = image_path.read_bytes()
+    mime, _ = mimetypes.guess_type(str(image_path))
+    if not mime or not mime.startswith("image/"):
+        mime = "image/png"
+    b64 = base64.b64encode(raw).decode("ascii")
+    return b64, mime, f"data:{mime};base64,{b64}"
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def sign_hs256_jwt(access_key: str, secret_key: str, *, ttl_sec: int = 1800) -> str:
+    """用 Python 标准库生成 HS256 JWT（免去第三方 PyJWT 依赖）。"""
+    now = int(time.time())
+    header = _b64url(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+    payload = _b64url(
+        json.dumps(
+            {"iss": access_key, "exp": now + ttl_sec, "nbf": now - 5},
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    signing_input = f"{header}.{payload}".encode("ascii")
+    sig = hmac.new(secret_key.encode("utf-8"), signing_input, hashlib.sha256).digest()
+    return f"{header}.{payload}.{_b64url(sig)}"
+
+
+# ---------------------------------------------------------------- 统一接口契约
+
+
+@dataclass(frozen=True)
+class I2VRequest:
+    prompt: str
+    image_path: Path
+    last_frame_path: Optional[Path] = None
+    negative_prompt: str = ""
+    duration: Optional[int] = None
+    resolution: Optional[str] = None
+    aspect_ratio: Optional[str] = None
+    model: Optional[str] = None
+    base_url: Optional[str] = None
+    extra: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class I2VResult:
+    provider: str
+    model: str
+    task_id: str
+    video_path: Path
+    remote_url: Optional[str] = None
+
+
+class I2VProvider(ABC):
+    """图生视频后端统一抽象基类。"""
+
+    id: str = ""
+    label: str = ""
+    env_keys: Tuple[str, ...] = ()
+    base_env: str = ""
+    default_base: str = ""
+    default_model: str = ""
+    default_duration: int = 5
+    default_resolution: str = "720P"
+    preferred_canvas_aspect: str = "12:13"  # 若后端只支持特定画幅（如 9:16），覆盖此值
+    supports_last_frame: bool = False
+    key_hint: str = ""
+    notes: str = ""
+
+    def resolve_base_url(self, override: Optional[str] = None) -> str:
+        raw = override or (os.environ.get(self.base_env) if self.base_env else "") or self.default_base
+        return raw.rstrip("/")
+
+    def resolve_model(self, req: I2VRequest) -> str:
+        return req.model or self.default_model
+
+    def missing_env(self) -> List[str]:
+        return [k for k in self.env_keys if not os.environ.get(k, "").strip()]
+
+    def is_configured(self) -> bool:
+        return len(self.missing_env()) == 0
+
+    def descriptor(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "configured": self.is_configured(),
+            "envKeys": list(self.env_keys),
+            "missingEnv": self.missing_env(),
+            "baseUrl": self.resolve_base_url(),
+            "defaultModel": self.default_model,
+            "defaultDuration": self.default_duration,
+            "defaultResolution": self.default_resolution,
+            "supportsLastFrame": self.supports_last_frame,
+            "keyHint": self.key_hint,
+            "notes": self.notes,
+        }
+
+    @abstractmethod
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        """提交异步任务并返回 task_id / operation_name。"""
+
+    @abstractmethod
+    def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        """查询一次任务状态，返回 `(state, video_ref, error_message)`；state ∈ {'pending','succeeded','failed'}。"""
+
+    def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
+        """将 `poll_once` 返回的 ref 转成 `(download_url, extra_headers)`。"""
+        return ref, {}
+
+    def generate(
+        self,
+        req: I2VRequest,
+        out_path: Path,
+        *,
+        poll_interval: float = DEFAULT_POLL_INTERVAL,
+        timeout_sec: float = DEFAULT_POLL_TIMEOUT,
+        progress_cb: Optional[Callable[[str], None]] = None,
+    ) -> I2VResult:
+        if not self.is_configured():
+            missing = " / ".join(self.missing_env())
+            raise RuntimeError(f"[{self.id}] 缺少环境变量 {missing}（获取地址：{self.key_hint}）")
+
+        base_url = self.resolve_base_url(req.base_url)
+        model = self.resolve_model(req)
+        task_id = self.submit(req, base_url)
+        if progress_cb:
+            progress_cb(f"[{self.id}] 已提交任务 {task_id}（model={model}）")
+
+        deadline = time.monotonic() + timeout_sec
+        consecutive_net_err = 0
+        ref: Optional[str] = None
+
+        while time.monotonic() < deadline:
+            try:
+                state, candidate_ref, err_msg = self.poll_once(task_id, base_url)
+                consecutive_net_err = 0
+            except RuntimeError as exc:
+                # 轮询期间偶发网络抖动允许最多连续重试 3 次，HTTP 4xx/业务错直接退出
+                consecutive_net_err += 1
+                if "HTTP 4" in str(exc) or consecutive_net_err >= 3:
+                    raise
+                if progress_cb:
+                    progress_cb(f"[{self.id}] 轮询遇瞬时波动（第 {consecutive_net_err} 次），重试中：{exc}")
+                time.sleep(poll_interval)
+                continue
+
+            if state == "succeeded":
+                if not candidate_ref:
+                    raise RuntimeError(f"[{self.id}] 任务 {task_id} 完成但未返回视频地址")
+                ref = candidate_ref
+                break
+            if state == "failed":
+                raise RuntimeError(f"[{self.id}] 任务 {task_id} 生成失败：{err_msg or '未知错误'}")
+
+            time.sleep(poll_interval)
+
+        if ref is None:
+            raise RuntimeError(f"[{self.id}] 任务 {task_id} 轮询超过 {int(timeout_sec)} 秒未完成")
+
+        download_url, dl_headers = self.resolve_download(ref, base_url)
+        if progress_cb:
+            progress_cb(f"[{self.id}] 任务 {task_id} 完成，正在下载视频…")
+        http_download(download_url, out_path, headers=dl_headers)
+        return I2VResult(
+            provider=self.id,
+            model=model,
+            task_id=task_id,
+            video_path=out_path,
+            remote_url=download_url,
+        )
+
+
+PROVIDERS: Dict[str, Type[I2VProvider]] = {}
+
+
+def register_provider(cls: Type[I2VProvider]) -> Type[I2VProvider]:
+    if not cls.id:
+        raise ValueError(f"{cls.__name__} 缺少 id")
+    PROVIDERS[cls.id] = cls
+    return cls
+
+
+def get_provider(provider_id: str) -> I2VProvider:
+    key = provider_id.strip().lower()
+    cls = PROVIDERS.get(key)
+    if not cls:
+        supported = ", ".join(sorted(PROVIDERS))
+        raise ValueError(f"未知图生视频后端：{provider_id!r}（支持：{supported}）")
+    return cls()
+
+
+def list_providers() -> List[I2VProvider]:
+    return [cls() for cls in PROVIDERS.values()]
+
+
+def detect_providers() -> List[I2VProvider]:
+    return [p for p in list_providers() if p.is_configured()]
+
+
+# ---------------------------------------------------------------- 1. MiniMax 海螺
+
+
+@register_provider
+class MiniMaxI2VProvider(I2VProvider):
+    id = "minimax"
+    label = "MiniMax 海螺（Hailuo）"
+    env_keys = ("MINIMAX_API_KEY",)
+    base_env = "MINIMAX_BASE_URL"
+    default_base = "https://api.minimaxi.com"
+    default_model = "MiniMax-Hailuo-2.3"
+    default_duration = 6
+    default_resolution = "768P"
+    preferred_canvas_aspect = "12:13"
+    supports_last_frame = True
+    key_hint = "https://platform.minimaxi.com（账户管理 → 接口密钥；海外密钥设 MINIMAX_BASE_URL=https://api.minimax.io）"
+    notes = "可复用语音阶段配好的 MINIMAX_API_KEY；支持首尾帧（last_frame_image）闭环与 768P/1080P。"
+
+    def _headers(self) -> Dict[str, str]:
+        return {"Authorization": f"Bearer {os.environ['MINIMAX_API_KEY'].strip()}"}
+
+    @staticmethod
+    def _check_base_resp(data: Dict[str, Any], ctx: str) -> None:
+        resp = data.get("base_resp")
+        if isinstance(resp, dict):
+            code = resp.get("status_code")
+            if code not in (None, 0):
+                raise RuntimeError(f"[minimax] {ctx}失败（{code}）：{resp.get('status_msg') or _brief(data)}")
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        _, _, data_uri = encode_image_base64(req.image_path)
+        body: Dict[str, Any] = {
+            "model": self.resolve_model(req),
+            "prompt": req.prompt,
+            "first_frame_image": data_uri,
+            "duration": int(req.duration or self.default_duration),
+            "resolution": req.resolution or self.default_resolution,
+            "prompt_optimizer": bool(req.extra.get("prompt_optimizer", False)),
+        }
+        if req.last_frame_path:
+            _, _, last_uri = encode_image_base64(req.last_frame_path)
+            body["last_frame_image"] = last_uri
+        data = http_json("POST", f"{base_url}/v1/video_generation", headers=self._headers(), payload=body)
+        self._check_base_resp(data, "提交视频任务")
+        task_id = data.get("task_id")
+        if not task_id:
+            raise RuntimeError(f"[minimax] 未返回 task_id：{_brief(data)}")
+        return str(task_id)
+
+    def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        url = f"{base_url}/v1/query/video_generation?task_id={_quote(task_id)}"
+        data = http_json("GET", url, headers=self._headers())
+        self._check_base_resp(data, "查询任务")
+        status = str(data.get("status") or "")
+        if status == "Success":
+            file_id = data.get("file_id")
+            return "succeeded", str(file_id) if file_id else None, None
+        if status == "Fail":
+            msg = ((data.get("base_resp") or {}).get("status_msg")) or _brief(data)
+            return "failed", None, str(msg)
+        return "pending", None, None
+
+    def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
+        url = f"{base_url}/v1/files/retrieve?file_id={_quote(ref)}"
+        data = http_json("GET", url, headers=self._headers())
+        self._check_base_resp(data, "取回视频文件")
+        file_obj = data.get("file") if isinstance(data.get("file"), dict) else {}
+        download_url = file_obj.get("download_url")
+        if not download_url:
+            raise RuntimeError(f"[minimax] 文件 {ref} 缺少 download_url：{_brief(data)}")
+        return str(download_url), {}
+
+
+# ---------------------------------------------------------------- 2. 阿里云百炼 通义万相（Wan）
+
+
+@register_provider
+class WanI2VProvider(I2VProvider):
+    id = "wan"
+    label = "阿里云百炼 通义万相（Wan）"
+    env_keys = ("DASHSCOPE_API_KEY",)
+    base_env = "DASHSCOPE_BASE_URL"
+    default_base = "https://dashscope.aliyuncs.com"
+    default_model = "wan2.6-i2v"
+    default_duration = 5
+    default_resolution = "720P"
+    preferred_canvas_aspect = "12:13"
+    supports_last_frame = False
+    key_hint = "https://bailian.console.aliyun.com（API-KEY 管理）"
+    notes = "国内直连稳定，支持 wan2.6-i2v / wan2.6-i2v-flash / wan2.5-i2v-preview / wan2.2-i2v-plus 等模型；首尾帧模型（kf2v）同样兼容。"
+
+    def _headers(self, *, async_submit: bool = False) -> Dict[str, str]:
+        h = {"Authorization": f"Bearer {os.environ['DASHSCOPE_API_KEY'].strip()}"}
+        if async_submit:
+            h["X-DashScope-Async"] = "enable"
+        return h
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        model = self.resolve_model(req)
+        _, _, data_uri = encode_image_base64(req.image_path)
+        input_obj: Dict[str, Any] = {"prompt": req.prompt}
+        if req.negative_prompt:
+            input_obj["negative_prompt"] = req.negative_prompt
+
+        if "kf2v" in model.lower() and req.last_frame_path:
+            _, _, last_uri = encode_image_base64(req.last_frame_path)
+            input_obj["first_frame_url"] = data_uri
+            input_obj["last_frame_url"] = last_uri
+        else:
+            input_obj["img_url"] = data_uri
+
+        body: Dict[str, Any] = {
+            "model": model,
+            "input": input_obj,
+            "parameters": {
+                "resolution": req.resolution or self.default_resolution,
+                "duration": int(req.duration or self.default_duration),
+                "prompt_extend": bool(req.extra.get("prompt_extend", False)),
+            },
+        }
+        data = http_json(
+            "POST",
+            f"{base_url}/api/v1/services/aigc/video-generation/video-synthesis",
+            headers=self._headers(async_submit=True),
+            payload=body,
+        )
+        out = data.get("output") if isinstance(data.get("output"), dict) else {}
+        task_id = out.get("task_id")
+        if not task_id:
+            raise RuntimeError(f"[wan] 提交任务未返回 output.task_id：{_brief(data)}")
+        return str(task_id)
+
+    def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        url = f"{base_url}/api/v1/tasks/{_quote(task_id)}"
+        data = http_json("GET", url, headers=self._headers(async_submit=False))
+        out = data.get("output") if isinstance(data.get("output"), dict) else {}
+        status = str(out.get("task_status") or "").upper()
+        if status == "SUCCEEDED":
+            video_url = out.get("video_url")
+            return "succeeded", str(video_url) if video_url else None, None
+        if status in ("FAILED", "CANCELED"):
+            msg = out.get("message") or out.get("code") or data.get("message") or _brief(data)
+            return "failed", None, str(msg)
+        return "pending", None, None
+
+
+# ---------------------------------------------------------------- 3. 可灵 Kling
+
+
+@register_provider
+class KlingI2VProvider(I2VProvider):
+    id = "kling"
+    label = "可灵（Kling AI）"
+    env_keys = ("KLING_ACCESS_KEY", "KLING_SECRET_KEY")
+    base_env = "KLING_BASE_URL"
+    default_base = "https://api-beijing.klingai.com"
+    default_model = "kling-v2-6"
+    default_duration = 5
+    default_resolution = "pro"  # 可灵 image2video 的画质档位为 mode: std | pro
+    preferred_canvas_aspect = "12:13"
+    supports_last_frame = True
+    key_hint = "https://app.klingai.com/cn/dev（开发者控制台 → API 密钥，填 KLING_ACCESS_KEY 与 KLING_SECRET_KEY；若用单 Token 网关也可设 KLING_API_KEY）"
+    notes = "人物动作稳定、支持 image_tail 首尾帧闭环；--resolution 对应 mode（std / pro）。"
+
+    def missing_env(self) -> List[str]:
+        if os.environ.get("KLING_API_KEY", "").strip():
+            return []
+        return super().missing_env()
+
+    def _headers(self) -> Dict[str, str]:
+        direct = os.environ.get("KLING_API_KEY", "").strip()
+        token = direct or sign_hs256_jwt(
+            os.environ["KLING_ACCESS_KEY"].strip(),
+            os.environ["KLING_SECRET_KEY"].strip(),
+        )
+        return {"Authorization": f"Bearer {token}"}
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        # 可灵官方规范：image / image_tail 只传裸 base64，不带 data:image/...;base64, 前缀
+        raw_b64, _, _ = encode_image_base64(req.image_path)
+        body: Dict[str, Any] = {
+            "model_name": self.resolve_model(req),
+            "image": raw_b64,
+            "prompt": req.prompt,
+            "duration": str(int(req.duration or self.default_duration)),
+            "mode": req.resolution or self.default_resolution,
+        }
+        if req.negative_prompt:
+            body["negative_prompt"] = req.negative_prompt
+        if req.last_frame_path:
+            tail_b64, _, _ = encode_image_base64(req.last_frame_path)
+            body["image_tail"] = tail_b64
+
+        data = http_json("POST", f"{base_url}/v1/videos/image2video", headers=self._headers(), payload=body)
+        if data.get("code") not in (None, 0):
+            raise RuntimeError(f"[kling] 提交任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
+        task_id = ((data.get("data") or {}).get("task_id"))
+        if not task_id:
+            raise RuntimeError(f"[kling] 未返回 data.task_id：{_brief(data)}")
+        return str(task_id)
+
+    def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        url = f"{base_url}/v1/videos/image2video/{_quote(task_id)}"
+        data = http_json("GET", url, headers=self._headers())
+        if data.get("code") not in (None, 0):
+            raise RuntimeError(f"[kling] 查询任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
+        inner = data.get("data") if isinstance(data.get("data"), dict) else {}
+        status = str(inner.get("task_status") or "").lower()
+        if status == "succeed":
+            result = inner.get("task_result") if isinstance(inner.get("task_result"), dict) else {}
+            videos = result.get("videos") if isinstance(result.get("videos"), list) else []
+            video_url = videos[0].get("url") if videos and isinstance(videos[0], dict) else None
+            return "succeeded", str(video_url) if video_url else None, None
+        if status == "failed":
+            msg = inner.get("task_status_msg") or data.get("message") or _brief(data)
+            return "failed", None, str(msg)
+        return "pending", None, None
+
+
+# ---------------------------------------------------------------- 4. Google Gemini Veo
+
+
+@register_provider
+class VeoI2VProvider(I2VProvider):
+    id = "veo"
+    label = "Google Gemini Veo"
+    env_keys = ("GEMINI_API_KEY",)
+    base_env = "GEMINI_BASE_URL"
+    default_base = "https://generativelanguage.googleapis.com/v1beta"
+    default_model = "veo-3.1-generate-preview"
+    default_duration = 4
+    default_resolution = "720p"
+    preferred_canvas_aspect = "9:16"
+    supports_last_frame = True
+    key_hint = "https://aistudio.google.com/apikey（需开启付费计费，代理环境自动随系统代理转发）"
+    notes = "画幅仅支持 9:16 / 16:9（脚本会自动把 12:13 底图居中铺在 9:16 纯色幕布内再裁回 12:13），duration 支持 4 / 6 / 8 秒。"
+
+    def _headers(self) -> Dict[str, str]:
+        return {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        raw_b64, mime, _ = encode_image_base64(req.image_path)
+        instance: Dict[str, Any] = {
+            "prompt": req.prompt,
+            "image": {"bytesBase64Encoded": raw_b64, "mimeType": mime},
+        }
+        if req.last_frame_path:
+            tail_b64, tail_mime, _ = encode_image_base64(req.last_frame_path)
+            instance["lastFrame"] = {"bytesBase64Encoded": tail_b64, "mimeType": tail_mime}
+
+        aspect = req.aspect_ratio or self.preferred_canvas_aspect
+        if aspect not in ("9:16", "16:9"):
+            aspect = "9:16"
+
+        body: Dict[str, Any] = {
+            "instances": [instance],
+            "parameters": {
+                "sampleCount": 1,
+                "aspectRatio": aspect,
+                "resolution": req.resolution or self.default_resolution,
+                "durationSeconds": int(req.duration or self.default_duration),
+            },
+        }
+        model = self.resolve_model(req)
+        url = f"{base_url}/models/{_quote(model)}:predictLongRunning"
+        data = http_json("POST", url, headers=self._headers(), payload=body)
+        op_name = data.get("name")
+        if not op_name:
+            raise RuntimeError(f"[veo] 未返回 operation name：{_brief(data)}")
+        return str(op_name)
+
+    def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
+        op_path = task_id.lstrip("/")
+        data = http_json("GET", f"{base_url}/{op_path}", headers=self._headers())
+        err = data.get("error")
+        if isinstance(err, dict):
+            return "failed", None, str(err.get("message") or _brief(err))
+        if not data.get("done"):
+            return "pending", None, None
+
+        resp = data.get("response") if isinstance(data.get("response"), dict) else {}
+        gvr = resp.get("generateVideoResponse") if isinstance(resp.get("generateVideoResponse"), dict) else {}
+        samples = gvr.get("generatedSamples") if isinstance(gvr.get("generatedSamples"), list) else []
+        video_obj = samples[0].get("video") if samples and isinstance(samples[0], dict) else {}
+        uri = video_obj.get("uri") if isinstance(video_obj, dict) else None
+        return "succeeded", str(uri) if uri else None, None
+
+    def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
+        return ref, self._headers()

@@ -1,320 +1,143 @@
 ---
 name: tomo-hatch-pet
-description: Create, repair, validate, and package Codex-compatible animated pets from character art, generated images, company or prospect brand cues, or visual references. Use for any new Codex pet, custom mascot, non-pixel pet style, brand-inspired pet, existing-pet repair, or 8x9 spritesheet workflow requiring all 9 standard animation rows and deterministic assembly.
+description: Create, animate, key, validate, and package tomo-webm desktop pets (`cover.webp` + `states/*.webm` + `pet.json`) from character art, generated images, or visual references using built-in Image-to-Video APIs (MiniMax Hailuo, Alibaba Wan, Kling, Google Veo) and ffmpeg VP9 alpha encoding.
 ---
 
-# Hatch Pet
+# Hatch Pet (`tomo-webm`)
 
-Create a Codex-compatible animated pet — an 8x9 atlas with 9 animation rows — from character art, a concept, brand cues, or reference images. User inputs are optional: infer a name and description when omitted, and with no references generate the base first, then use it as the canonical identity reference.
+产出透明通道 VP9 WebM 格式的 tomo 桌宠身体资产（`cover.webp` + `states/*.webm` + `pet.json`），支持 **6 + 1 核心动作**（`idle` / `running` / `jumping` / `waving` / `waiting` / `failed` + `dragging`）、可选 `review`、每态多变体及 `extra-*.webm` 额外互动动作。
 
-## Vocabulary
+> 本文档两个命令占位符：
+> **`<skill>`** = 本 skill 所在目录；
+> **`<py>`** = 可用的 Python 3.8+ 启动器（Windows 先试 `py -3` 再试 `python`，macOS/Linux 先试 `python3` 再试 `python`，以打印版本号为准）。
 
-- **the generation layer** — the image-generation path defined once in **Generation Delegation**.
-- **worker** — a subagent handling exactly one visual job.
-- **`<skill>`** — the directory containing this SKILL.md. **`<py>`** — the Python launcher probed per **Runtime Dependencies**.
+## 运行依赖
 
-## Prompt Identity Safety
+- **Python 3.8+ 与 Pillow**：验证 `<py> -c "import PIL"`，缺失则 `<py> -m pip install Pillow`。
+- **ffmpeg（带 `libvpx-vp9`）**：验证 `ffmpeg -version`，缺失则提示用户安装并加入 `PATH`。
 
-Prompts describe appearance only. Never write a character, work/franchise, studio, brand, or trademark name into `--pet-notes`, `--description`, `--style-notes`, or `--brand-brief`, and never ask for "in the style of <work>" — the endpoint may reject the job (HTTP 400) and the output risks copying protected designs. `--pet-name` / `--display-name` / `--pet-id` / `--brand-name` are local labels; `prepare_pet_run.py` never writes them into prompts.
+## 动作资产规格
 
-## Generation Delegation
+- 推荐输出尺寸：`384x416` 或 `576x624`（`12:13` 比例，24 FPS）。
+- 容器要求：`DocType=webm`、`CodecID=V_VP9`、`AlphaMode=1`（`yuva420p` 透明通道）、时长 `300ms–15000ms`、单文件 `<= 10MB`、`cover <= 5MB`，且全包 `.webm` 与 `cover` 宽高比误差 `<= 1%`。
+- 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
 
-All visual generation goes through the generation layer, exactly one of:
+## 标准制作流程
 
-**Vendored CLI (default)** — `vendor/image_gen.py` inside `<skill>`, reading `OPENAI_API_KEY` / `OPENAI_BASE_URL` from the environment:
+### 1. 检查图生视频后端与代理环境
 
-```bash
-# prompt-only job
-<py> <skill>/vendor/image_gen.py generate \
-  --no-augment --prompt-file /absolute/path/to/prompt.md --out /absolute/path/to/output.png
-
-# job with input images — pass every one, in the listed order
-<py> <skill>/vendor/image_gen.py edit \
-  --no-augment --prompt-file /absolute/path/to/prompt.md \
-  --image /absolute/path/to/canonical-base.png --image /absolute/path/to/layout-guide.png \
-  --out /absolute/path/to/output.png
-```
-
-It defaults to `gpt-image-2.5-sunburst`, `high` quality at `3840x2160`; override `--model` / `--quality` / `--size` only when a job needs something else.
-
-Always pass `--background transparent`. Alpha-capable models return a true cutout, which beats chroma-key extraction — despill cannot fully clean thin hair, horns, and fine edges. A flat chroma background is only the fallback for models that cannot emit alpha: the prompts ask for transparency first and name the chroma key second, and the deterministic gates still run against that key.
-
-Image generation is scarce. Before generating a replacement for an image you believe is defective, ask the user to confirm the defect; never regenerate unprompted.
-
-**Agent built-in (explicit user choice only)** — some agents ship their own image tool. Use it only when the user explicitly chooses it, then follow that tool's documentation.
-
-`--no-augment` is mandatory: it suppresses the CLI's generic prompt schema, which this skill forbids. Do not call a third path. If the chosen path fails, stop and report; never silently fall back to the other.
-
-The endpoint decides what it returns. Accept:
-
-- a `url` instead of inline `b64_json`;
-- a native transparent RGBA background (preferred) or a flat chroma-key background (fallback) — the endpoint decides, even when `--background transparent` is passed;
-- body opacity around 250–253. Judge by mean alpha over body pixels, never by counting exact-255 pixels.
-
-Pass `no_proxy='*' NO_PROXY='*'` for local or domestic endpoints, or the result download fails after a successful API call.
-
-The prompt file is the authoritative visual spec. Keep prompts concise and grounded in their input images; keep policy rules here and in the scripts, not in every prompt.
-
-## Runtime Dependencies
-
-Every bundled script needs Python 3.8+ with Pillow. Probe once and reuse that launcher:
-
-| Platform | Try in order |
-|----------|--------------|
-| Windows | `py -3` → `python` |
-| macOS / Linux | `python3` → `python` |
-
-Verify with `<py> -c "import sys;print(sys.version_info[:2])"` and trust only a launcher that prints a version — on Windows `python` can be a Store stub that prints nothing. Check Pillow with `<py> -c "import PIL"`; install with `<py> -m pip install Pillow`. If it cannot be installed, stop.
-
-## Storage Controls
-
-- One lightweight worker per visual job; never batch jobs.
-- Workers return only `selected_source=...` / `qa_note=...` — no Markdown previews, base64, or attachments. The parent must not open every generated image.
-- After copying the selected output into `decoded/`, delete the original if it lives outside the run folder.
-
-## Brand Discovery
-
-When the user gives only a brand, company, product, or prospect name, run one lightweight discovery worker before preparation. It must search 2–4 official sources, write an adaptive markdown brief (identity, visual system, tone, motifs, mascot cues, avoidances, sources) without copying logos or readable text, and end with a `Generation handoff` block containing `brand_name`, `brand_brief` (one sentence, ≤45 words), `avatar_seed`, `avoid`, and `brand_sources`; it returns the same fields. Pass the brief path and compact fields to `prepare_pet_run.py`, with `avatar_seed` as `--pet-notes`. The brand name is metadata only and never enters a prompt. Skip discovery when the user provides a concrete avatar description or reference images.
-
-## Generation Contract
-
-### Geometry
-
-The cell is `192N x 208N` for an integer scale `N`, hard-capped at **3** (`MAX_CELL_SCALE`; larger atlases exhaust memory in the despill pass). Always pass `--cell-scale 3` (4608x5616 atlas); lower it only when the user explicitly asks. Each state generates as one image on a two-row grid — 4x2 for 8 frames, 3x2 for 5–6, 2x2 for 4 — with row-major reading order; a 5-frame row leaves one slot empty. The atlas is always 8 columns x 9 rows.
-
-### Jobs And Provenance
-
-Up to 10 visual jobs: 1 base plus 9 rows (`idle`, `running-right`, `running-left`, `waving`, `jumping`, `failed`, `waiting`, `running`, `review`). Only the base may be prompt-only; every row must attach its listed grounding images. The only deterministic derivation is `running-left`, mirrored from an approved `running-right`. Copy the selected output into the job's `decoded/` path before marking it complete; do not write helper scripts to populate row outputs.
-
-### Look Rules
-
-- Compact whole-body silhouette readable at pet size; consistent face, proportions, palette, and materials across rows. `auto`, `pixel`, `plush`, `clay`, `sticker`, `flat-vector`, `3d-toy`, `painterly`, `anime-ink`, `delicate-realistic`, and `brand-inspired` styles are all acceptable.
-- Body proportions are locked by the base prompt at 4 to 4.5 heads tall (one head ≈ 22% of total height, ±1.5%), with explicit negatives against 5–6 head / adult fashion silhouettes. `--pet-notes` describes the character but never overrides this ratio.
-- Every generated pixel must be sprite or cleanly removable background — native alpha first, chroma key as fallback. Reject accidental 100%-transparent holes inside a filled body; the atlas validator will not catch those.
-- Effects are allowed only when state-relevant, attached to the sprite, inside its slot, opaque, and non-key-colored. Reject detached marks, shadows, glows, motion trails, and symbol-like artifacts.
-- State and effects rules live in each generated row prompt; do not override or re-specify them.
-
-## Style Preset
-
-The style preset is a **first, blocking decision**: before preparing the run, ask the user which preset to use, present the options below (one line each), and wait for an explicit choice. Never fall back to `auto` quietly. The authoritative set and contract text live in `STYLE_PRESETS` in `scripts/prepare_pet_run.py`.
-
-| Preset | Use it for |
-|--------|------------|
-| `anime-ink` | Traditional anime cel shading: flat color fills, clean lineart, soft diffused glow, light airy atmosphere. |
-| `delicate-realistic` | Soft painterly rendering, thin tapered linework, muted pastel palette. |
-| `auto` | Let the model infer the best pet-safe style from the request and references. |
-| `pixel` | Chunky pixel-art-adjacent mascot, limited palette, stepped edges. |
-| `plush` | Rounded stitched plush-toy mascot. |
-| `clay` | Handmade clay / polymer-clay mascot. |
-| `sticker` | Bold clean sticker shapes, crisp outline, flat color. |
-| `flat-vector` | Flat geometric vector mascot, minimal shading. |
-| `3d-toy` | Smooth rounded 3D toy mascot, simple materials. |
-| `painterly` | Simplified brush-texture painterly mascot. |
-| `brand-inspired` | Mascot from approved brand color/theme cues (no logo or readable text copying). |
-
-Pass the chosen value as `--style-preset <preset>`. The base and every row inherit it, so this choice locks the whole run.
-
-## Progress
-
-Keep a visible checklist, one active step at a time:
-
-1. Choosing `<Pet>`'s style preset with the user.
-2. Getting `<Pet>` ready.
-3. Imagining `<Pet>`'s main look.
-4. Picturing `<Pet>`'s poses.
-5. Hatching `<Pet>`.
-
-Mark a step complete only when its file or decision exists. For a repair run, start from the failing step.
-
-## Workflow
-
-Aim for a complete run in about 30 minutes, but never weaken a gate to hit it.
-
-1. Ask the user to pick a preset from **Style Preset** and wait for the answer, then prepare the run with that choice:
+先执行密钥扫描，查看本机已配置哪些官方图生视频后端与代理状态：
 
 ```bash
-SKILL_DIR="<skill>"
-PY="<py>"
-"$PY" "$SKILL_DIR/scripts/prepare_pet_run.py" \
-  --pet-name "<Name>" \
-  --pet-id "<ascii-slug>" \
-  --display-name "<角色名>" \
-  --description "<one sentence>" \
-  --reference /absolute/path/to/reference.png \
-  --output-dir /absolute/path/to/run \
-  --pet-notes "<stable appearance description>" \
-  --brand-discovery-file /absolute/path/to/brand-discovery.md \
-  --brand-name "<brand name>" \
-  --brand-brief "<visual cue sentence>" \
-  --brand-source "https://example.com/source" \
-  --style-preset "<chosen preset>" \
-  --style-notes "<optional>" \
-  --cell-scale 3 \
-  --generation-size 3840x2160 \
-  --force
+<py> <skill>/scripts/i2v.py check
 ```
 
-All flags are optional except what expresses user constraints; `--style-preset` must carry the preset the user picked in step 1. The run folder defaults to `characters/<display-name>/hatch/<pet-id>-<timestamp>`; the whole `hatch/` tree is scratch and never enters the package.
+| 后端 ID | 厂商 / 模型系列 | 所需环境变量 | 默认模型 | 备注 |
+|---|---|---|---|---|
+| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MiniMax-Hailuo-2.3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；支持首尾帧闭环；海外 Key 可设 `MINIMAX_BASE_URL=https://api.minimax.io` |
+| `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `wan2.6-i2v` | 国内直连稳定，支持 `wan2.6-i2v-flash` / `wan2.5-i2v-preview` / `wan2.2-i2v-plus` 等；新加坡区设 `DASHSCOPE_BASE_URL=https://dashscope-intl.aliyuncs.com` |
+| `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `kling-v2-6` | 人物动作与角色一致性稳，支持 `image_tail` 首尾帧闭环；`--resolution` 可传 `std` / `pro` |
+| `veo` | Google Gemini Veo | `GEMINI_API_KEY` | `veo-3.1-generate-preview` | 画幅固定 `9:16` / `16:9`，脚本自动铺 9:16 纯色幕布并无损裁回 `12:13`；需代理访问 |
 
-2. Read `imagegen-jobs.json` for ready jobs — a job is ready when `status` is not complete and every id in `depends_on` is complete. Each entry carries `prompt_file`, `retry_prompt_file`, `input_images`, `output_path`, `generation_size`, and `derivation_policy`.
+选定逻辑（不静默替用户决定付费后端）：
+- 仅有 1 家已配置 Key → 告知默认模型后直接使用；
+- 有多家已配置 Key → 列出可用后端与默认档位，由用户指定一家；
+- 一家都没有 → 列出 4 家的官方申请地址（由 `i2v.py check` 输出 `keyHint`）与环境变量设置命令，等待用户配置；若用户自带现成绿幕/透明视频，直接跳到步骤 5 转码压制即可。
+
+### 2. 准备静态基准图（`canonical-base.png`）
+
+需要一张主体完整、正微侧立姿、轮廓清晰的角色全身静态图，来源三选一：
+1. **用户直接提供**（或 `make-character` 采集的 `references/` 立绘）；
+2. **使用当前 Agent 内置图像生成/编辑工具**，基于角色参考图生成全身 Q 版/桌宠基准静图；
+3. **使用内置 `vendor/image_gen.py`**（需 `OPENAI_API_KEY` / `OPENAI_BASE_URL`）：
+   ```bash
+   # 无参考图直接生成
+   <py> <skill>/vendor/image_gen.py generate \
+     --no-augment --background transparent --prompt-file <work>/base-prompt.md --out <work>/canonical-base.png
+
+   # 基于参考图重绘统一桌宠造型
+   <py> <skill>/vendor/image_gen.py edit \
+     --no-augment --background transparent --prompt-file <work>/base-prompt.md \
+     --image <ref.png> --out <work>/canonical-base.png
+   ```
+   国内或本地中转接口下载结果时需携带 `no_proxy='*' NO_PROXY='*'`。提示词只写外貌、服饰、构图与质感描述，避免出现具体作品、品牌、工作室或商标专有名词。
+
+### 3. 试跑 1 条 `idle` 动作并验货
+
+确认基准静图满意后，先只跑 **`idle`** 一条动作验证画风、幅度与抠像边缘（单条试错成本最低）：
 
 ```bash
-RUN_DIR=/absolute/path/to/run
-CHROMA_KEY=<hex from pet_request.json>
+<py> <skill>/scripts/i2v.py generate \
+  --base <work>/canonical-base.png \
+  --work <work> \
+  --provider <后端ID>
 ```
 
-3. Generate with lightweight workers, at most three active, backfilling as slots free:
+关键说明：
+- **自动纯色幕布**：脚本会自动把透明底静图按 `12:13` 安全边距（默认 `--margin 0.08`）铺在纯绿幕（`#00FF00`）画布上再发送给图生视频接口，避免透明通道被转成黑底导致开头闪黑。
+- **绿发 / 绿衣角色防误抠**：角色主色含亮绿时加 `--bg blue`，前传底色与 `ffmpeg` 抠像/去溢色会自动统一切到纯蓝幕（`#0000FF`）。
+- **先预览再批量**：`i2v.py generate` 不带 `--all` 与 `--states` 时只负责生成并转码 `<work>/states/idle.webm` 与 `<work>/cover.webp`。可用 `--dry-run` 先查看发给模型的提示词、画幅与首尾帧设置。
 
-- base first, then stop: show the base image to the user and wait for explicit confirmation of the look before generating any row;
-- then `idle` and `running-right` as the identity and gait check;
-- inspect `running-right`, then mirror `running-left` only when identity, props, markings, lighting, and direction stay correct — otherwise generate it as a normal row;
-- then the remaining rows.
-
-Each job uses its prompt file and every listed input image with its role. CLI: `--no-augment`, `--background transparent`, `--out "$RUN_DIR/generated/<job-id>.png"`, the job's `generation_size` as `--size`, the endpoint's exact model name (the CLI does not validate it), and one `--image` per input. Layout guides under `references/layout-guides/` are invisible construction references — generated grids must not copy their boxes, borders, labels, or colors. If a row returns a transport-level `Bad Request`, retry that row once with its `retry_prompt_file` and the same images; if it fails again, stop and report.
-
-4. Copy each selected output into its `decoded/` path; for `base`, also copy it to `references/canonical-base.png`. Then extract and inspect each row immediately, before marking it complete:
+将生成的 `<work>/cover.webp` 与 `<work>/states/idle.webm` 展示或告知用户路径供确认。如需微调抠像边缘，可直接复用已有 `<work>/raw/idle.mp4` 重压，不必重调视频 API：
 
 ```bash
-JOB_ID=<job-id>
-ROW_QA_DIR="$RUN_DIR/qa/rows/$JOB_ID"
-"$PY" "$SKILL_DIR/scripts/extract_strip_frames.py" \
-  --decoded-dir "$RUN_DIR/decoded" --output-dir "$ROW_QA_DIR/frames" \
-  --states "$JOB_ID" --method auto
-"$PY" "$SKILL_DIR/scripts/inspect_frames.py" \
-  --frames-root "$ROW_QA_DIR/frames" --json-out "$ROW_QA_DIR/review.json" \
-  --states "$JOB_ID" --require-components
+<py> <skill>/scripts/webm_pet.py convert \
+  --input <work>/raw/idle.mp4 --out <work>/states/idle.webm \
+  --bg green --similarity 0.16 --blend 0.05 --crop-12x13
 ```
 
-Treat errors as an immediate repair request; read warnings before accepting. Chroma cleanup belongs to the final despill pass and must not trigger row regeneration. If the only failure is component extraction and the source strip has stable scale and placement, use `stable-slots` with `--allow-stable-slots` instead of regenerating. An `empty or too sparse` frame means the figures touched: count components first and regenerate with clearly separated figures; equal-slot extraction is acceptable only when every figure is narrower than its slot and crosses no boundary.
+### 4. 补齐剩余 6 + 1 核心动作（与可选额外动作）
 
-5. Mirror `running-left` only when appropriate:
+用户确认 `idle` 合格后，加 `--all` 批量生成并转码剩余核心动作（已成功的动作自动跳过）：
 
 ```bash
-"$PY" "$SKILL_DIR/scripts/derive_running_left_from_running_right.py" \
-  --run-dir /absolute/path/to/run --confirm-appropriate-mirror \
-  --decision-note "<why mirroring preserves this pet's identity>"
+<py> <skill>/scripts/i2v.py generate \
+  --base <work>/canonical-base.png \
+  --work <work> \
+  --provider <后端ID> \
+  --all
 ```
 
-6. After all nine rows pass incremental validation, assemble and gate:
+单条动作重抽或新增可选动作（`review` / `extra-*.webm`）：
 
 ```bash
-"$PY" "$SKILL_DIR/scripts/extract_strip_frames.py" \
-  --decoded-dir "$RUN_DIR/decoded" --output-dir "$RUN_DIR/frames" --states all --method auto
-"$PY" "$SKILL_DIR/scripts/inspect_frames.py" \
-  --frames-root "$RUN_DIR/frames" --json-out "$RUN_DIR/qa/review.json" --require-components
-"$PY" "$SKILL_DIR/scripts/compose_atlas.py" \
-  --frames-root "$RUN_DIR/frames" --output "$RUN_DIR/final/spritesheet.png" \
-  --webp-output "$RUN_DIR/final/spritesheet.webp"
+# 重抽某一失败或不够满意的动作
+<py> <skill>/scripts/i2v.py generate \
+  --base <work>/canonical-base.png \
+  --work <work> \
+  --provider <后端ID> \
+  --states jumping --force
+
+# 生成额外互动动作（如喝茶 extra-tea）
+<py> <skill>/scripts/i2v.py generate \
+  --base <work>/canonical-base.png \
+  --work <work> \
+  --provider <后端ID> \
+  --states extra-tea
 ```
+
+若动作视频由其他外部工具生成，直接通过 `webm_pet.py` 生成封面并逐条转码进 `<work>/states/`：
 
 ```bash
-"$PY" "$SKILL_DIR/scripts/despill_chroma_edges.py" \
-  "$RUN_DIR/final/spritesheet.png" --output "$RUN_DIR/final/spritesheet.png" \
-  --webp-output "$RUN_DIR/final/spritesheet.webp" \
-  --chroma-key "$CHROMA_KEY" --json-out "$RUN_DIR/qa/chroma-despill.json"
-"$PY" "$SKILL_DIR/scripts/validate_atlas.py" \
-  "$RUN_DIR/final/spritesheet.webp" --json-out "$RUN_DIR/final/validation.json" \
-  --chroma-key "$CHROMA_KEY"
+<py> <skill>/scripts/webm_pet.py cover --input <base.png> --out <work>/cover.webp --width 384 --height 416 --margin 0.08
+<py> <skill>/scripts/webm_pet.py convert --input <clip.mp4> --out <work>/states/<state>.webm --width 384 --height 416 --fps 24
 ```
 
-`qa/chroma-despill.json` with `ok: true` plus passing atlas validation closes chroma. Do not fail perceived fringe, regenerate a row, rerun despill, or tune thresholds. If either check fails, stop with a pipeline failure.
+### 5. 校验并落盘进角色目录
 
 ```bash
-"$PY" "$SKILL_DIR/scripts/make_contact_sheet.py" \
-  "$RUN_DIR/final/spritesheet.webp" --output "$RUN_DIR/qa/contact-sheet.png"
-"$PY" "$SKILL_DIR/scripts/render_animation_previews.py" \
-  --frames-root "$RUN_DIR/frames" --output-dir "$RUN_DIR/qa/previews"
+<py> <skill>/scripts/webm_pet.py package \
+  --source-dir <work> \
+  --out-dir characters/<角色名> \
+  --name "<角色名>"
 ```
 
-If the user reports size popping or baseline jumps and the source grids had stable scale, rerun extraction with `--method stable-slots`, then rerun inspection with `--allow-stable-slots`, composition, contact sheet, and previews. Use it as a correction after a report, not the default.
+`package` 会自动校验 `6 + 1` 核心动作齐备性、EBML 头字段与 `1%` 宽高比一致性，写入 `characters/<角色名>/pet.json`（`"format": "tomo-webm"`）、`cover.webp` 与 `states/*.webm`（支持 `states/<state>-1.webm` 等最多 8 个变体以及 `extra-*.webm` 最多 16 个）。
 
-7. Package the approved spritesheet into `characters/<角色名>/`:
+## 扩展其他图生视频 API
 
-- `--display-name` must be the character's real name — the market derives the name from `displayName` because this `pet.json` has no `name`.
-- `--pet-id` must be an ASCII slug; non-ASCII names slugify to nothing.
-
-Copy the spritesheet as `spritesheet.webp` and write `pet.json`:
-
-```json
-{
-  "id": "<pet_id>",
-  "displayName": "<display_name>",
-  "description": "<one short sentence>",
-  "spritesheetPath": "spritesheet.webp"
-}
-```
-
-Write `qa/run-summary.json`:
-
-```json
-{
-  "ok": true,
-  "run_dir": "<RUN_DIR>",
-  "spritesheet": "<RUN_DIR>/final/spritesheet.webp",
-  "validation": "<RUN_DIR>/final/validation.json",
-  "chroma_despill": "<RUN_DIR>/qa/chroma-despill.json",
-  "contact_sheet": "<RUN_DIR>/qa/contact-sheet.png",
-  "review": "<RUN_DIR>/qa/review.json",
-  "package": "characters/<角色名>"
-}
-```
-
-Keep `pet_request.json`, `final/spritesheet.webp`, `final/validation.json`, `qa/chroma-despill.json`, `qa/contact-sheet.png`, `qa/previews/`, `qa/review.json`, and `qa/run-summary.json`. Remove prompts, layout guides, generated strips, frames, PNG intermediates, and the job manifest unless the user wants debug artifacts.
-
-## Workers
-
-Use lightweight workers unless the user prohibits delegation. Bound each to one job and one verdict, and stop once it is determined. The parent owns preparation, manifests, copying outputs, mirror derivation, deterministic scripts, packaging, and cleanup.
-
-Use one worker prompt, filling the placeholders:
-
-```text
-Generate one hatch-pet visual job.
-
-Run dir: <absolute run dir>
-Job id: <base | row id>
-Prompt file: <absolute prompt file>
-Retry prompt file: <absolute retry prompt, rows only>
-Generation size: <WIDTHxHEIGHT>
-Input images:
-- <absolute path> — <role>
-
-Use the generation layer only. Read the prompt and attach every listed input image. Pass the generation size as `--size`, `--background transparent`, and the endpoint's exact model name. If a row returns Bad Request, retry once with the retry prompt and the same images.
-
-Before returning, check: exact frame count, same identity as the canonical base, transparent or flat chroma background, separated unclipped poses, one consistent figure size, and no detached effects or guide marks. The prompt's state and effects rules are mandatory.
-
-Do not edit manifests, copy into decoded, mark jobs complete, mirror rows, run image-processing scripts, repair, package, or open unrelated files.
-Do not include Markdown image previews, base64, or extra attachments.
-
-Return exactly:
-selected_source=/absolute/path/to/selected-output.png
-qa_note=<one sentence>
-```
-
-Prefer a smaller capable model for workers when the agent supports per-worker choice.
-
-## Repair
-
-Regenerate only the smallest failing row, write it to the same decoded path, and update that job's `source_path` / `completed_at`.
-
-A repair reuses `generated/<job-id>.png`, so pass `--force` or point `--out` at a fresh path — otherwise the API call succeeds, the write fails, and the run burns a call.
-
-## Rules
-
-- The generation layer is the only image source. Never substitute locally drawn, tiled, transformed, or code-generated rows.
-- Only the base is prompt-only; every row attaches its grounding images.
-- Generate `running-right` before deciding on `running-left`, and mirror through the deterministic script so frame order and timing survive.
-- Do not derive `waiting`, `running`, `failed`, `review`, `jumping`, or `waving` from another state; each has distinct app semantics.
-- Use the chroma key from `pet_request.json`; do not force a fixed green screen.
-- Keep identity, style, and prop handedness consistent with `references/canonical-base.png`, and never rely on generated images for exact atlas geometry.
-- Acceptance is the deterministic gates only: `qa/review.json` with no errors, despill `ok: true`, and passing `validate_atlas.py`. Contact sheet and previews are user artifacts, not agent-scored gates.
-
-## Acceptance Criteria
-
-- Final atlas is PNG or WebP, 8 columns x 9 rows, one integer-scaled cell `192N x 208N` (use N=3 → 4608x5616; max N=3).
-- Despill report has `ok: true` and the packaged spritesheet passes `validate_atlas.py` with the run's chroma key.
-- Used cells are non-empty; unused cells are fully transparent.
-- Row/frame counts match `pet_request.json`.
-- `qa/review.json` has no errors.
-- Contact sheet and per-row motion previews exist.
-- Non-pixel styles are accepted when readable at pet size and consistent across rows.
-- `pet.json` and `spritesheet.webp` sit together in `characters/<角色名>/`, with `displayName` as the real name and `id` an ASCII slug.
+所有后端实现集中在 [i2v_providers.py](scripts/i2v_providers.py)。如需接入新的图生视频平台：
+1. 继承 `I2VProvider` 并用 `@register_provider` 注册；
+2. 填写类元信息（`id`、`label`、`env_keys`、`default_base`、`default_model`、`supports_last_frame` 等）；
+3. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`（如下载需二次鉴权再覆盖 `resolve_download`）。
+轮询超时、网络瞬时抖动重试、代理读取与原子下载均由基类统一处理。

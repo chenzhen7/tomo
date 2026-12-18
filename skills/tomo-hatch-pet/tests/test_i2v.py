@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""test_i2v.py — I2V 后端接口、签名、画布铺底、渐进式调度与 WebM 转码单测。"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import i2v  # noqa: E402
+import i2v_providers  # noqa: E402
+import webm_pet  # noqa: E402
+
+
+class _FakeHttpResponse:
+    def __init__(self, body: bytes, status: int = 200) -> None:
+        self._buf = io.BytesIO(body)
+        self.status = status
+
+    def read(self, n: int = -1) -> bytes:
+        return self._buf.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        return False
+
+
+def _make_transparent_sprite(path: Path) -> None:
+    img = Image.new("RGBA", (200, 260), (0, 0, 0, 0))
+    for y in range(30, 240):
+        for x in range(40, 160):
+            img.putpixel((x, y), (220, 80, 90, 255))
+    img.save(path, format="PNG")
+
+
+class I2VProviderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="tomo-i2v-test-"))
+        self.img_path = self.tmp / "base.png"
+        _make_transparent_sprite(self.img_path)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_hs256_jwt_signature_matches_rfc7519(self) -> None:
+        token = i2v_providers.sign_hs256_jwt("ak_test", "sk_secret", ttl_sec=600)
+        h_b64, p_b64, s_b64 = token.split(".")
+        header = json.loads(base64.urlsafe_b64decode(h_b64 + "=="))
+        payload = json.loads(base64.urlsafe_b64decode(p_b64 + "=="))
+        self.assertEqual(header, {"alg": "HS256", "typ": "JWT"})
+        self.assertEqual(payload["iss"], "ak_test")
+        self.assertEqual(payload["exp"] - payload["nbf"], 605)
+
+        expected_sig = base64.urlsafe_b64encode(
+            hmac.new(b"sk_secret", f"{h_b64}.{p_b64}".encode("ascii"), hashlib.sha256).digest()
+        ).rstrip(b"=").decode("ascii")
+        self.assertEqual(s_b64, expected_sig)
+
+    def test_prepare_i2v_canvas_green_blue_and_veo_9x16(self) -> None:
+        out_12x13 = self.tmp / "canvas-12x13.png"
+        w, h = i2v.prepare_i2v_canvas(self.img_path, out_12x13, bg="green", margin=0.08, target_aspect="12:13")
+        self.assertEqual((w, h), (720, 780))
+        with Image.open(out_12x13) as im:
+            self.assertEqual(im.mode, "RGB")
+            self.assertEqual(im.getpixel((0, 0)), (0, 255, 0))
+
+        out_9x16 = self.tmp / "canvas-9x16.png"
+        w2, h2 = i2v.prepare_i2v_canvas(self.img_path, out_9x16, bg="blue", margin=0.08, target_aspect="9:16")
+        self.assertEqual((w2, h2), (720, 1280))
+        with Image.open(out_9x16) as im:
+            self.assertEqual(im.getpixel((0, 0)), (0, 0, 255))
+            # 人物主体的上下外侧纯幕布边距不小于居中区域外框
+            self.assertEqual(im.getpixel((360, 100)), (0, 0, 255))
+
+    def test_minimax_lifecycle_with_last_frame_and_file_retrieve(self) -> None:
+        calls = []
+
+        def fake_urlopen(req, timeout=0):
+            calls.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
+            if req.full_url.endswith("/v1/video_generation"):
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertEqual(body["model"], "MiniMax-Hailuo-2.3")
+                self.assertTrue(body["first_frame_image"].startswith("data:image/png;base64,"))
+                self.assertTrue(body["last_frame_image"].startswith("data:image/png;base64,"))
+                return _FakeHttpResponse(json.dumps({"task_id": "mm-123", "base_resp": {"status_code": 0}}).encode())
+            if "/v1/query/video_generation" in req.full_url:
+                return _FakeHttpResponse(
+                    json.dumps({"task_id": "mm-123", "status": "Success", "file_id": "file-9", "base_resp": {"status_code": 0}}).encode()
+                )
+            if "/v1/files/retrieve" in req.full_url:
+                return _FakeHttpResponse(
+                    json.dumps({"file": {"download_url": "https://cdn.example/mm.mp4"}, "base_resp": {"status_code": 0}}).encode()
+                )
+            if req.full_url == "https://cdn.example/mm.mp4":
+                return _FakeHttpResponse(b"FAKE_MP4_BYTES")
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        with mock.patch.dict(os.environ, {"MINIMAX_API_KEY": "mm-key"}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                provider = i2v_providers.get_provider("minimax")
+                out = self.tmp / "out.mp4"
+                res = provider.generate(
+                    i2v_providers.I2VRequest(prompt="idle", image_path=self.img_path, last_frame_path=self.img_path),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "mm-123")
+        self.assertEqual(out.read_bytes(), b"FAKE_MP4_BYTES")
+        self.assertEqual(len(calls), 4)
+
+    def test_wan_dashscope_async_headers_and_data_uri(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            headers = {k.lower(): v for k, v in req.header_items()}
+            if req.full_url.endswith("/video-synthesis"):
+                self.assertEqual(headers.get("x-dashscope-async"), "enable")
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertTrue(body["input"]["img_url"].startswith("data:image/png;base64,"))
+                self.assertFalse(body["parameters"]["prompt_extend"])
+                return _FakeHttpResponse(json.dumps({"output": {"task_id": "wan-1", "task_status": "PENDING"}}).encode())
+            if req.full_url.endswith("/api/v1/tasks/wan-1"):
+                return _FakeHttpResponse(
+                    json.dumps({"output": {"task_id": "wan-1", "task_status": "SUCCEEDED", "video_url": "https://oss.example/wan.mp4"}}).encode()
+                )
+            if req.full_url == "https://oss.example/wan.mp4":
+                return _FakeHttpResponse(b"WAN_MP4")
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        with mock.patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-wan"}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "wan.mp4"
+                res = i2v_providers.get_provider("wan").generate(
+                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "wan-1")
+        self.assertEqual(out.read_bytes(), b"WAN_MP4")
+
+    def test_kling_uses_raw_base64_and_jwt(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            headers = {k.lower(): v for k, v in req.header_items()}
+            if req.full_url == "https://cdn.example/kl.mp4":
+                self.assertNotIn("authorization", headers)
+                return _FakeHttpResponse(b"KLING_MP4")
+            self.assertTrue(headers.get("authorization", "").startswith("Bearer "))
+            if req.full_url.endswith("/v1/videos/image2video"):
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertFalse(body["image"].startswith("data:"))
+                self.assertFalse(body["image_tail"].startswith("data:"))
+                return _FakeHttpResponse(json.dumps({"code": 0, "data": {"task_id": "kl-1", "task_status": "submitted"}}).encode())
+            if req.full_url.endswith("/v1/videos/image2video/kl-1"):
+                return _FakeHttpResponse(
+                    json.dumps({"code": 0, "data": {"task_id": "kl-1", "task_status": "succeed", "task_result": {"videos": [{"url": "https://cdn.example/kl.mp4"}]}}}).encode()
+                )
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        env = {"KLING_ACCESS_KEY": "ak", "KLING_SECRET_KEY": "sk", "KLING_API_KEY": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "kling.mp4"
+                res = i2v_providers.get_provider("kling").generate(
+                    i2v_providers.I2VRequest(prompt="wave", image_path=self.img_path, last_frame_path=self.img_path),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "kl-1")
+        self.assertEqual(out.read_bytes(), b"KLING_MP4")
+
+    def test_veo_predict_long_running_and_authenticated_download(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            headers = {k.lower(): v for k, v in req.header_items()}
+            self.assertEqual(headers.get("x-goog-api-key"), "gem-key")
+            if ":predictLongRunning" in req.full_url:
+                body = json.loads(req.data.decode("utf-8"))
+                inst = body["instances"][0]
+                self.assertIn("bytesBase64Encoded", inst["image"])
+                self.assertIn("lastFrame", inst)
+                return _FakeHttpResponse(json.dumps({"name": "operations/veo-op-7"}).encode())
+            if req.full_url.endswith("/operations/veo-op-7"):
+                return _FakeHttpResponse(
+                    json.dumps(
+                        {
+                            "done": True,
+                            "response": {
+                                "generateVideoResponse": {
+                                    "generatedSamples": [{"video": {"uri": "https://generativelanguage.googleapis.com/v1beta/files/v1:download?alt=media"}}]
+                                }
+                            },
+                        }
+                    ).encode()
+                )
+            if "files/v1:download" in req.full_url:
+                return _FakeHttpResponse(b"VEO_MP4")
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "gem-key"}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "veo.mp4"
+                res = i2v_providers.get_provider("veo").generate(
+                    i2v_providers.I2VRequest(prompt="jump", image_path=self.img_path, last_frame_path=self.img_path),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "operations/veo-op-7")
+        self.assertEqual(out.read_bytes(), b"VEO_MP4")
+
+    def test_custom_provider_registration_interface(self) -> None:
+        @i2v_providers.register_provider
+        class _DummyCustomProvider(i2v_providers.I2VProvider):
+            id = "dummy-custom-test"
+            label = "Dummy Custom"
+            env_keys = ("DUMMY_TEST_KEY",)
+            default_base = "https://dummy.local"
+            default_model = "dummy-v1"
+
+            def submit(self, req, base_url):
+                return "t1"
+
+            def poll_once(self, task_id, base_url):
+                return "succeeded", "https://dummy.local/out.mp4", None
+
+        try:
+            self.assertIsInstance(i2v_providers.get_provider("dummy-custom-test"), _DummyCustomProvider)
+        finally:
+            i2v_providers.PROVIDERS.pop("dummy-custom-test", None)
+
+    def test_progressive_state_selection_never_batches_without_flag(self) -> None:
+        work = self.tmp / "work"
+        (work / "states").mkdir(parents=True)
+        self.assertEqual(
+            i2v.select_target_states(states_arg=None, run_all=False, work_dir=work, skip_convert=False),
+            (["idle"], "idle_preview"),
+        )
+        (work / "states" / "idle.webm").write_bytes(b"stub")
+        self.assertEqual(
+            i2v.select_target_states(states_arg=None, run_all=False, work_dir=work, skip_convert=False),
+            (["idle"], "idle_ready"),
+        )
+        self.assertEqual(
+            i2v.select_target_states(states_arg=None, run_all=True, work_dir=work, skip_convert=False),
+            (list(webm_pet.WEBM_CORE_STATES), "all"),
+        )
+
+    def test_webm_pet_blue_bg_and_crop_12x13_if_ffmpeg_available(self) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg 未安装")
+        # 先构造一张 9:16 蓝底人物图，再用 ffmpeg 转成 0.5s 测试 mp4，走 webm_pet convert 闭环验证
+        canvas = self.tmp / "blue-9x16.png"
+        i2v.prepare_i2v_canvas(self.img_path, canvas, bg="blue", margin=0.08, target_aspect="9:16")
+        raw_mp4 = self.tmp / "raw-blue.mp4"
+        subprocess.run(
+            [ffmpeg, "-y", "-loop", "1", "-t", "0.5", "-i", str(canvas), "-r", "24", "-pix_fmt", "yuv420p", str(raw_mp4)],
+            check=True,
+            capture_output=True,
+        )
+        out_webm = self.tmp / "idle.webm"
+        webm_pet.cmd_convert(
+            mock.Mock(
+                input=str(raw_mp4),
+                out=str(out_webm),
+                bg="blue",
+                chroma="0x00FF00",
+                similarity=0.14,
+                blend=0.04,
+                width=384,
+                height=416,
+                fps=24,
+                bitrate="450k",
+                crf=28,
+                duration=None,
+                crop_12x13=True,
+                already_transparent=False,
+            )
+        )
+        probed = webm_pet.probe_webm_file(out_webm)
+        self.assertEqual(probed["codec"], "V_VP9")
+        self.assertEqual(probed["alpha_mode"], 1)
+        self.assertEqual((probed["width"], probed["height"]), (384, 416))
+
+
+if __name__ == "__main__":
+    unittest.main()

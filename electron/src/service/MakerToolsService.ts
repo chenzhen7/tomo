@@ -16,12 +16,13 @@ const SKILL_NAMES = ["make-character", "tomo-hatch-pet"] as const
 /**
  * 角色制作工具分发：把随安装包内置的两个 skill 装进各 Agent 的用户级 skill 目录。
  *
- * **磁盘文件是唯一事实**（决策：总是自动覆盖）：不写版本戳、不记同步状态，
- * 状态完全由「已装内容 vs 内置内容」的哈希对比得出；不一致的副本在每次启动时
- * 被 main.ts 直接覆盖，用户手改的副本也因此只活到下次启动。
+ * **磁盘文件是唯一事实**，自动覆盖只在 `tomo` 自身版本更新时执行：
+ * 常规重启不触碰用户本地已安装（或手改）的副本；当 `bundledVersion` 与持久化记录不一致时，
+ * `syncOnAppUpdate` 仅刷新那些已安装且内容与内置不同的目录（未安装的不主动装），
+ * 用户也可随时在设置页手动点「更新」立即同步。
  *
  * install 是「删旧目录 + cpSync 整目录」的直接覆盖，不做暂存改名：半拷贝/一新一旧的
- * 残骸必然哈希不匹配 → 状态落 differs → 下次启动或点「更新」自动收敛，状态机即兜底。
+ * 残骸必然哈希不匹配 → 状态落 differs → 界面如实展示差异并可手动恢复。
  */
 export class MakerToolsService {
   private bundledSkillsRoot: string
@@ -57,6 +58,30 @@ export class MakerToolsService {
       fs.cpSync(path.join(this.bundledSkillsRoot, name), target, { recursive: true })
     }
     return this.list(adapters)
+  }
+
+  /**
+   * 应用更新时自动刷新已安装且内容不一致（`differs`）的 Agent skill 目录；
+   * 常规启动版本未变时不覆盖用户副本。全部成功返回 true，存在单端失败返回 false 以便下次启动重试。
+   */
+  syncOnAppUpdate(
+    adapters: AgentRegistry,
+    lastSyncedVersion: string | null,
+    onError: (agent: AgentId, err: unknown) => void = (id, err) =>
+      console.error(`[makerTools] 覆盖 ${id} 的制作工具失败，下次启动重试:`, err),
+  ): boolean {
+    if (lastSyncedVersion === this.bundledVersion) return false
+    let allSucceeded = true
+    for (const [id, adapter] of adapters) {
+      if (this.statusOf(adapter.skillDir) !== "differs") continue
+      try {
+        this.install(adapters, id)
+      } catch (err) {
+        allSucceeded = false
+        onError(id, err)
+      }
+    }
+    return allSucceeded
   }
 
   /** 单 Agent 状态：两个目录都不存在 = 未安装（正常态不是错误）；任一存在则哈希对比 */

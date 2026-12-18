@@ -80,6 +80,7 @@ import { registerIpc } from "./ipc"
 import { IPC } from "./ipc-channels"
 import { HookServer } from "./server"
 import { StatsService } from "./stats/StatsService"
+import type { PetActionTarget } from "../../src/shared/pet-action"
 import { PetStateMachine } from "./pet/PetStateMachine"
 import { PetWindow } from "./pet/PetWindow"
 import { PetBubbleBroker } from "./quick-chat/PetBubbleBroker"
@@ -87,7 +88,7 @@ import { QuickChatController } from "./quick-chat/QuickChatController"
 import { QuickChatPresenter } from "./quick-chat/QuickChatPresenter"
 import { QuickChatWindow } from "./quick-chat/QuickChatWindow"
 import { registerQuickChatIpc } from "./quick-chat/quick-chat-ipc"
-import { petBubbleTone, type PetBubbleTone, type PetState } from "../../src/shared/pet"
+import { petBubbleTone, type PetBubbleTone } from "../../src/shared/pet"
 import { IDLE_TICK_MS } from "../../src/shared/pet-action"
 import { UPDATE_BASE_URL } from "../../src/shared/urls"
 import { AudioLibraryService } from "./service/AudioLibraryService"
@@ -312,6 +313,7 @@ async function boot() {
       settings.getWorkSnapshotEnabled() ? workSnapshot.formatForPrompt() : null,
     emotions: emotionService,
     characterSheetUrl: (id) => body.sheetUrl(id),
+    characterBody: (id) => body.bodyDescriptor(id),
     stickers,
     audio: chatAudio,
     voices: ttsService,
@@ -439,22 +441,21 @@ async function boot() {
   // 角色制作工具（make-character + tomo-hatch-pet 一对 skill）的分发。
   // 内置资源根双态：打包态在 resources/skills（extraResources，asar 外——.py 要被子进程
   // Python spawn）；开发态 main.cjs 在 <repo>/electron/ 下，直接读仓库根的 skills/
+  const appVersion = app.getVersion()
   const makerTools = new MakerToolsService({
     bundledSkillsRoot: app.isPackaged
       ? path.join(process.resourcesPath, "skills")
       : path.join(__dirname, "../skills"),
-    bundledVersion: app.getVersion(),
+    bundledVersion: appVersion,
   })
-  // 以磁盘文件为事实（决策：总是自动覆盖）：已装但与内置不一致（旧版/用户改过）→ 每次启动
-  // 直接覆盖；一致就跳过；没装过的不主动装（安装入口在设置页）。单个 Agent 失败不拖累其余，
-  // differs 状态会被设置页如实显示，下次启动自愈
-  for (const [id, adapter] of adapters) {
-    if (makerTools.statusOf(adapter.skillDir) !== "differs") continue
-    try {
-      makerTools.install(adapters, id)
-    } catch (err) {
-      console.error(`[makerTools] 覆盖 ${id} 的制作工具失败，下次启动重试:`, err)
-    }
+  // 仅在 tomo 自身版本更新时自动覆盖已装且与内置不一致的副本；常规重启不打扰用户本地副本。
+  // 没装过的不主动装（安装入口在制作页），单个 Agent 失败不拖累其余且保留版本号待下次启动重试
+  const lastSyncedSkillsVersion = settings.getMakerToolsSyncedVersion()
+  if (
+    lastSyncedSkillsVersion !== appVersion &&
+    makerTools.syncOnAppUpdate(adapters, lastSyncedSkillsVersion)
+  ) {
+    settings.setMakerToolsSyncedVersion(appVersion)
   }
   const archive = new CharacterArchiveService(
     charactersRoot,
@@ -508,7 +509,7 @@ async function boot() {
   // 状态机到点要推窗口、窗口要回来问状态机该播什么，两者互相引用：
   // 先用空实现占位把环解开（同上面 broadcastRuntime 的手法）。占位期只有构造过程，
   // 瞬时态的闹钟最早也要等事件总线接上之后才会响，推不到空实现上
-  let pushPetState: (state: PetState) => void = () => {}
+  let pushPetState: (state: PetActionTarget, variant?: number) => void = () => {}
   const petStates = new PetStateMachine({
     // 瞬时态闹钟到点：按此刻的基础态归位（播放期间可能已被别的事件带走过）
     onTransientEnd: (state) => pushPetState(state),
@@ -551,7 +552,7 @@ async function boot() {
     recordInteraction: (kind) => stats.recordPetInteraction(kind),
     debug: process.env.TOMO_PET_DEBUG === "1",
   })
-  pushPetState = (state) => petWindow.setState(state)
+  pushPetState = (state, variant) => petWindow.setState(state, variant)
   pushPetBubble = (text, sticky, tone) =>
     petWindow.setBubble(text, sticky, tone)
 
@@ -603,7 +604,7 @@ async function boot() {
       // （用户什么都看不见），而轮换游标已经推进了一格
       if (petWindow.isDragging) return
       const state = petStates.pollIdle()
-      if (state) petWindow.setState(state)
+      if (state) petWindow.setState(state, petStates.getTransientVariant())
     }, IDLE_TICK_MS)
   }
 
@@ -617,7 +618,8 @@ async function boot() {
   const refreshPet = () => {
     const activeId = settings.getActiveCharacter()
     const source =
-      settings.getPetVisible() && activeId !== null ? body.sheetUrl(activeId) : null
+      settings.getPetVisible() && activeId !== null ? body.bodyDescriptor(activeId) : null
+    petStates.setBody(source)
     petWindow.applySource(source)
     // 激活角色或气泡设置任一变都可能改名牌/样式：窗口在就重发一次
     petWindow.refreshBubbleSettings()
@@ -767,7 +769,7 @@ async function boot() {
       )
     }
     const nextPetState = petStates.handleEvent(env.event)
-    if (nextPetState) petWindow.setState(nextPetState)
+    if (nextPetState) petWindow.setState(nextPetState, petStates.getTransientVariant())
     // 听觉通道：原有守卫 + 绑定匹配 / AI 生成
     processor.handle(env, settings.getGuard(), eventAiEnabled ? undefined : clip)
   })
