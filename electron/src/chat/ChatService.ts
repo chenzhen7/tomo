@@ -15,6 +15,7 @@ import {
   buildProactiveInstruction,
   NudgeBudgetExhaustedError,
 } from "../../../src/shared/nudge"
+import type { PetBodyDescriptor } from "../../../src/shared/pet"
 
 import {
   type ChatBootstrap,
@@ -100,8 +101,10 @@ export interface ChatServiceDeps {
   workContext: () => string | null
   /** 后台情绪分类：回复完成时触发，不阻塞聊天 */
   emotions: ChatEmotionSource
-  /** 角色身体图集 URL（`tomo-res://`；没有身体返回 null） */
+  /** 角色身体图集 URL（`tomo-res://`；没有身体或为 WebM 返回 null） */
   characterSheetUrl: (characterId: number) => string | null
+  /** 角色统一身体描述符（PetDex / tomo-webm；可选，缺省时从 characterSheetUrl 推导） */
+  characterBody?: (characterId: number) => PetBodyDescriptor | null
   /** 角色自带贴纸 */
   stickers: ChatStickerSource
   /** 聊天语音文件：视图解析与生命周期清理 */
@@ -132,6 +135,7 @@ interface ChatServiceCollaborators {
   summaries: SummaryService
   emotions: ChatEmotionSource
   characterSheetUrl: (characterId: number) => string | null
+  characterBody?: (characterId: number) => PetBodyDescriptor | null
   voices: ChatVoiceSource
   prompts: ChatPromptBuilder
   runs: ChatGenerationService
@@ -161,6 +165,7 @@ export function createChatService(deps: ChatServiceDeps): ChatService {
     summaries: deps.summaries,
     emotions: deps.emotions,
     characterSheetUrl: deps.characterSheetUrl,
+    characterBody: deps.characterBody,
     voices: deps.voices,
     views,
     now,
@@ -209,6 +214,7 @@ export class ChatService {
   private readonly summaries: SummaryService
   private readonly emotions: ChatEmotionSource
   private readonly characterSheetUrl: (characterId: number) => string | null
+  private readonly characterBody?: (characterId: number) => PetBodyDescriptor | null
   private readonly voices: ChatVoiceSource
   private readonly now: () => Date
   private readonly random: () => number
@@ -226,6 +232,7 @@ export class ChatService {
     this.summaries = deps.summaries
     this.emotions = deps.emotions
     this.characterSheetUrl = deps.characterSheetUrl
+    this.characterBody = deps.characterBody
     this.voices = deps.voices
     this.now = deps.now
     this.random = deps.random
@@ -306,11 +313,15 @@ export class ChatService {
     currentSession: SessionView | null,
   ): ChatCharacter {
     const petSheetUrl = this.characterSheetUrl(character.id)
+    const petBody =
+      this.characterBody?.(character.id) ??
+      (petSheetUrl ? { kind: "petdex" as const, sheetUrl: petSheetUrl } : null)
     return {
       id: character.id,
       name: character.name,
       petSheetUrl,
-      hasBody: petSheetUrl !== null,
+      petBody,
+      hasBody: petBody !== null,
       hasPersona: character.persona !== null,
       currentSession,
     }

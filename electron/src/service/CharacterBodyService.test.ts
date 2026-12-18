@@ -137,8 +137,11 @@ describe("CharacterBodyService 写入", () => {
     })
     const read = s.body.read(id)
     expect(new TextDecoder().decode(read.petJson)).toBe('{"slug":"boba"}')
-    expect(read.sheetName).toBe("spritesheet.webp")
-    expect(Array.from(read.sheet)).toEqual([1, 2, 3])
+    expect(read.kind).toBe("petdex")
+    if (read.kind === "petdex") {
+      expect(read.sheetName).toBe("spritesheet.webp")
+      expect(Array.from(read.sheet)).toEqual([1, 2, 3])
+    }
   })
 
   it("换身体时清掉另一种扩展名的旧图集（不留两张图让人猜哪张生效）", () => {
@@ -186,5 +189,63 @@ describe("CharacterBodyService.read", () => {
     const s = setup()
     const id = s.characterService.create("小忍")
     expect(() => s.body.read(id)).toThrow(/没有身体/)
+  })
+
+  it("WebM 身体：写入、bodyDescriptor、read 与切换回 PetDex 时清理旧目录", () => {
+    const s = setup()
+    const id = s.characterService.create("提弗洛斯")
+    const webmBuf = new Uint8Array(
+      fs.readFileSync(path.resolve(__dirname, "../../../src/shared/__fixtures__/test-alpha.webm")),
+    )
+    const petJson = new TextEncoder().encode(
+      JSON.stringify({
+        format: "tomo-webm",
+        version: 1,
+        cover: "cover.png",
+        states: { idle: "states/idle.webm" },
+        extras: ["states/extra-tea.webm"],
+      }),
+    )
+    const cover = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    s.body.write(id, {
+      kind: "webm",
+      petJson,
+      coverPath: "cover.png",
+      cover,
+      videos: new Map([
+        ["states/idle.webm", webmBuf],
+        ["states/extra-tea.webm", webmBuf],
+      ]),
+    })
+
+    expect(s.body.kind(id)).toBe("webm")
+    expect(s.body.has(id)).toBe(true)
+    expect(s.body.sheetUrl(id)).toBeNull()
+    const desc = s.body.bodyDescriptor(id)
+    expect(desc?.kind).toBe("webm")
+    if (desc?.kind === "webm") {
+      expect(desc.coverUrl).toContain("cover.png?v=")
+      expect(desc.states.idle).toHaveLength(1)
+      expect(desc.states.idle?.[0].durationMs).toBeGreaterThanOrEqual(450)
+      expect(desc.extras).toHaveLength(1)
+      expect(desc.meta).toEqual({ width: 192, height: 208, codec: "V_VP9" })
+    }
+
+    const readBack = s.body.read(id)
+    expect(readBack.kind).toBe("webm")
+    if (readBack.kind === "webm") {
+      expect(readBack.videos.size).toBe(2)
+    }
+
+    // 换回 PetDex 时，WebM 的 cover.png 与 states/ 目录应被彻底清理
+    s.body.write(id, {
+      petJson: new TextEncoder().encode("{}"),
+      sheetName: "spritesheet.webp",
+      sheet: new Uint8Array([1, 2]),
+    })
+    const dir = path.join(tmpDir, String(id))
+    expect(fs.existsSync(path.join(dir, "cover.png"))).toBe(false)
+    expect(fs.existsSync(path.join(dir, "states"))).toBe(false)
+    expect(s.body.kind(id)).toBe("petdex")
   })
 })

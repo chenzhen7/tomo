@@ -7,7 +7,19 @@ import { unzipSync, zipSync } from "fflate"
 import { AUDIO_EXT } from "../../../src/shared/audio-ext"
 import { PERSONA_TXT, personaLengthError } from "../../../src/shared/chat"
 import { isBindable, missingVoiceEvents, type BindableEvent } from "../../../src/shared/events"
-import { PET_BODY_JSON, PET_SPRITESHEET_NAMES } from "../../../src/shared/pet"
+import {
+  PET_BODY_JSON,
+  PET_SPRITESHEET_NAMES,
+  isWebmPetJsonObject,
+  missingWebmCoreStates,
+  parseWebmPetJson,
+} from "../../../src/shared/pet"
+import {
+  WEBM_COVER_MAX_BYTES,
+  checkAspectRatioMatch,
+  probeImageDimensions,
+  validateWebmBuffer,
+} from "../../../src/shared/webm-probe"
 import type { BindingRow } from "../database/repository/EventRepository"
 import type { CharacterRepository } from "../database/repository/CharacterRepository"
 import type { EventRepository } from "../database/repository/EventRepository"
@@ -56,7 +68,7 @@ interface ManifestEvent {
 /** 解析后的 manifest（v2 音频名已归一成 label；version 保留来源，便于报错与留档） */
 interface CharacterManifest {
   format: "tomochar"
-  version: 2 | 3 | 4
+  version: 2 | 3 | 4 | 5
   name: string
   exportedAt: string
   /** 有音频绑定的事件（「角色事件集」概念已消失：能播什么 = 有哪些绑定） */
@@ -143,8 +155,15 @@ export class CharacterArchiveService {
     }
     const bindings = this.events.listBindingsForCharacter(characterId)
 
-    // 身体段：先取，缺则直接拒绝
+    // 身体段：先取，缺则直接拒绝；WebM 身体导出必须配齐 6+1 核心态
     const body = this.body.read(characterId)
+    if (body.kind === "webm") {
+      const parsed = parseWebmPetJson(parseBodyJson(body.petJson))
+      const missingCore = missingWebmCoreStates(parsed.states)
+      if (missingCore.length > 0) {
+        throw new Error(`导出要求配齐 6+1 核心动作，还缺：${missingCore.join(" / ")}`)
+      }
+    }
 
     const missing = missingVoiceEvents(bindings.map((b) => b.event))
     if (missing.length > 0) {
@@ -197,14 +216,21 @@ export class CharacterArchiveService {
 
     const manifest: CharacterManifest = {
       format: "tomochar",
-      version: 4,
+      version: body.kind === "webm" ? 5 : 4,
       name: character.name,
       exportedAt: new Date().toISOString(),
       events,
     }
 
     files[PET_BODY_JSON] = body.petJson
-    files[body.sheetName] = body.sheet
+    if (body.kind === "webm") {
+      files[body.coverPath] = body.cover
+      for (const [rel, data] of body.videos) {
+        files[rel] = data
+      }
+    } else {
+      files[body.sheetName] = body.sheet
+    }
     // persona.txt 可选：没有自定义人格就不写，导入方回退内核提示词
     const persona = this.characters.getPersona(characterId)
     if (persona) {
@@ -246,7 +272,7 @@ export class CharacterArchiveService {
     // 1.0 存量包叫 .tomochar，两者字节同构，都得能导入。别在这里加扩展名检查。
     const prepared = unzipped["manifest.json"]
       ? this.prepareTomochar(unzipped)
-      : this.preparePetdex(unzipped)
+      : this.prepareStandaloneBody(unzipped)
     return this.commit(prepared)
   }
 
@@ -286,16 +312,16 @@ export class CharacterArchiveService {
 
   /** 换身体必须有身体可换：没有就明确说不完整，不静默当成"换了但没效果" */
   private requireBody(table: Record<string, Uint8Array>): BodyFiles {
-    const body = this.prepareBody(table)
+    const body = this.prepareBody(table, { requireIdle: true })
     if (!body) {
       throw new Error(
-        `这里没有宠物身体（需要 ${PET_BODY_JSON} + ${PET_SPRITESHEET_NAMES.join(" / ")}）`
+        `这里没有宠物身体（需要 ${PET_BODY_JSON} + ${PET_SPRITESHEET_NAMES.join(" / ")} 或 tomo-webm 身体文件）`
       )
     }
     return body
   }
 
-  /** 校验 tomo 角色包（有 manifest.json；v2/v3/v4 都收） */
+  /** 校验 tomo 角色包（有 manifest.json；v2/v3/v4/v5 都收） */
   private prepareTomochar(
     unzipped: Record<string, Uint8Array>
   ): PreparedImport {
@@ -323,7 +349,9 @@ export class CharacterArchiveService {
 
     return {
       name: manifest.name.trim(),
-      body: this.prepareBody(unzipped),
+      body: this.prepareBody(unzipped, {
+        expectedKind: manifest.version === 5 ? "webm" : "petdex",
+      }),
       persona: this.preparePersona(unzipped[PERSONA_TXT], manifest.version),
       manifestRaw: unzipped["manifest.json"],
       files,
@@ -332,10 +360,9 @@ export class CharacterArchiveService {
   }
 
   /**
-   * 校验纯 PetDex 包（无 manifest.json）：只有身体、零绑定 → 静默宠物。
-   * 名字按 PetDex 野外的字段名依次兜：`name` → `displayName` → `slug`（PetDex 未定义 schema）。
+   * 校验纯身体包（无 manifest.json）：支持纯 PetDex 包与纯 `tomo-webm` 包 → 静默宠物。
    */
-  private preparePetdex(unzipped: Record<string, Uint8Array>): PreparedImport {
+  private prepareStandaloneBody(unzipped: Record<string, Uint8Array>): PreparedImport {
     const raw = unzipped[PET_BODY_JSON]
     if (!raw) {
       throw new Error(
@@ -343,6 +370,21 @@ export class CharacterArchiveService {
       )
     }
     const petJson = parseBodyJson(raw)
+    if (isWebmPetJsonObject(petJson)) {
+      const body = this.prepareBody(unzipped, { expectedKind: "webm", requireIdle: true })!
+      const parsed = parseWebmPetJson(petJson)
+      if (!parsed.name) {
+        throw new Error("包内 pet.json 没有可用的名字（name 为空）")
+      }
+      return {
+        name: parsed.name,
+        body,
+        persona: null,
+        manifestRaw: null,
+        files: new Map(),
+        bindings: [],
+      }
+    }
     const name = pickPetName(petJson)
     if (!name) {
       throw new Error("包内 pet.json 没有可用的名字（name / displayName / slug 均为空）")
@@ -351,7 +393,7 @@ export class CharacterArchiveService {
     // 也就不落盘——不留一堆谁也认领不了的孤儿文件
     return {
       name,
-      body: this.prepareBody(unzipped),
+      body: this.prepareBody(unzipped, { expectedKind: "petdex" }),
       persona: null,
       manifestRaw: null,
       files: new Map(),
@@ -360,35 +402,87 @@ export class CharacterArchiveService {
   }
 
   /**
-   * 身体段校验：**只查「文件存在 + pet.json 可解析」**，不校验图集几何
-   * （几何的唯一裁判是渲染器，失败走可见上报，不做导入侧预判）。
-   * 两文件都在 → 完整身体；都不在 → 无身体（纯语音包，允许）；只在一半 → 拒绝（坏包）。
+   * 身体段校验：按 `pet.json` 的 `format` 分流为 `tomo-webm`（全量 EBML + 封面比例校验）
+   * 或 `PetDex`（只查文件存在 + pet.json 可解析，几何由渲染器判定）。
    */
   private prepareBody(
-    unzipped: Record<string, Uint8Array>
+    unzipped: Record<string, Uint8Array>,
+    opts: { expectedKind?: "petdex" | "webm"; requireIdle?: boolean } = {},
   ): BodyFiles | null {
     const sheetName = PET_SPRITESHEET_NAMES.find((n) => unzipped[n])
     const raw = unzipped[PET_BODY_JSON]
     if (!sheetName && !raw) return null
+    if (!raw) {
+      throw new Error(`身体段不完整：有 ${sheetName} 但没有 ${PET_BODY_JSON}`)
+    }
+
+    const parsedJson = parseBodyJson(raw)
+    if (isWebmPetJsonObject(parsedJson)) {
+      if (opts.expectedKind === "petdex") {
+        throw new Error("旧版角色包（v2/v3/v4）不支持 tomo-webm 身体，请使用 version: 5")
+      }
+      const parsed = parseWebmPetJson(parsedJson)
+      if (opts.requireIdle && (!parsed.states.idle || parsed.states.idle.length === 0)) {
+        throw new Error("WebM 宠物包至少需要提供 states.idle 动作")
+      }
+      const cover = unzipped[parsed.cover]
+      if (!cover) {
+        throw new Error(`WebM 宠物包缺少封面文件：${parsed.cover}`)
+      }
+      if (cover.byteLength > WEBM_COVER_MAX_BYTES) {
+        throw new Error(`封面 ${parsed.cover} 体积超过 5MB 上限`)
+      }
+      const coverDim = probeImageDimensions(cover, parsed.cover)
+
+      const videos = new Map<string, Uint8Array>()
+      const allRels = [
+        ...Object.values(parsed.states).flatMap((arr) => arr ?? []),
+        ...parsed.extras,
+      ]
+      if (allRels.length === 0) {
+        throw new Error("WebM 宠物包缺少动作视频")
+      }
+      for (const rel of allRels) {
+        if (videos.has(rel)) continue
+        const buf = unzipped[rel]
+        if (!buf) {
+          throw new Error(`WebM 宠物包缺少动作视频：${rel}`)
+        }
+        const probe = validateWebmBuffer(buf, rel)
+        if (!checkAspectRatioMatch(coverDim, probe)) {
+          throw new Error(
+            `${rel}（${probe.width}×${probe.height}）与封面 ${parsed.cover}（${coverDim.width}×${coverDim.height}）宽高比不一致`,
+          )
+        }
+        videos.set(rel, buf)
+      }
+      return {
+        kind: "webm",
+        petJson: raw,
+        coverPath: parsed.cover,
+        cover,
+        videos,
+      }
+    }
+
+    if (opts.expectedKind === "webm") {
+      throw new Error("v5 角色包必须使用 tomo-webm 身体格式")
+    }
     if (!sheetName) {
       throw new Error(
         `身体段不完整：有 ${PET_BODY_JSON} 但没有图集（${PET_SPRITESHEET_NAMES.join(" / ")}）`
       )
     }
-    if (!raw) {
-      throw new Error(`身体段不完整：有 ${sheetName} 但没有 ${PET_BODY_JSON}`)
-    }
-    parseBodyJson(raw)
-    return { petJson: raw, sheetName, sheet: unzipped[sheetName] }
+    return { kind: "petdex", petJson: raw, sheetName, sheet: unzipped[sheetName] }
   }
 
   /**
-   * v4 的可选 `persona.txt`：不存在/空白 = 没有自定义人格。
+   * v4 / v5 的可选 `persona.txt`：不存在/空白 = 没有自定义人格。
    * v2/v3 出现它说明包被改过或版本号写错——明确拒绝，不猜用户想要哪一版。
    */
-  private preparePersona(raw: Uint8Array | undefined, version: 2 | 3 | 4): string | null {
+  private preparePersona(raw: Uint8Array | undefined, version: 2 | 3 | 4 | 5): string | null {
     if (!raw) return null
-    if (version !== 4) {
+    if (version !== 4 && version !== 5) {
       throw new Error(`v${version} 角色包不支持 persona.txt（人格是 v4 新增的）`)
     }
     let text: string
@@ -474,7 +568,8 @@ export class CharacterArchiveService {
     if (
       manifest.version !== 2 &&
       manifest.version !== 3 &&
-      manifest.version !== 4
+      manifest.version !== 4 &&
+      manifest.version !== 5
     ) {
       if (manifest.version === 1)
         throw new Error(

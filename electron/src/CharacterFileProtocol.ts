@@ -153,8 +153,18 @@ export class CharacterFileProtocol {
         return new Response("not found", { status: 404 })
       }
 
-      const mime =
-        MIME_BY_EXT[path.extname(rel).toLowerCase()] ?? "application/octet-stream"
+      const ext = path.extname(rel).toLowerCase()
+      let mime = MIME_BY_EXT[ext] ?? "application/octet-stream"
+      // .webm 按目录用途区分：audio/、chat-audio、event-audio、外链音频返回 audio/webm；
+      // 身体目录（如 states/*.webm）返回 video/webm，否则 <video> 解码路径可能拒播。
+      if (ext === ".webm") {
+        const isAudio =
+          parsed.kind === "chat-audio" ||
+          parsed.kind === "event-audio" ||
+          path.isAbsolute(rel) ||
+          rel.replace(/\\/g, "/").startsWith("audio/")
+        mime = isAudio ? "audio/webm" : "video/webm"
+      }
       // Range 支持是 seek 的前提：不实现的话 Chromium 把源当不可 seek，
       // 无法从元数据推断时长的格式（VBR MP3 无 Xing 头、OGG/Opus 等）时长恒为 Infinity
       const range = req.headers.get("range")

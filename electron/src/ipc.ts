@@ -209,8 +209,9 @@ const toCharacterInfo = (d: IpcDeps, c: CharacterRow): CharacterInfo => {
     id: c.id,
     name: c.name,
     createdAt: c.createdAt,
-    // 没有身体 → petSheetUrl 为 null：界面据此显示「还没有宠物」，桌面上也不会出现它
+    // 没有身体 → petSheetUrl / petBody 为 null：界面据此显示「还没有宠物」，桌面上也不会出现它
     petSheetUrl: d.body.sheetUrl(c.id),
+    petBody: d.body.bodyDescriptor(c.id),
     hasBody: d.body.has(c.id),
   }
 }

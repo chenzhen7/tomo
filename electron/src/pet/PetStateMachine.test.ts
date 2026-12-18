@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ABSTRACT_EVENTS } from "../../../src/shared/events"
 import { stateDurationMs, type PetState } from "../../../src/shared/pet"
-import { IDLE_SILENCE_MS, PET_ACTION } from "../../../src/shared/pet-action"
+import { IDLE_SILENCE_MS, PET_ACTION, isExtraActionKey, type PetActionTarget } from "../../../src/shared/pet-action"
 import { PetStateMachine } from "./PetStateMachine"
 
 describe("PET_ACTION", () => {
@@ -25,7 +25,7 @@ describe("PetStateMachine", () => {
   }
 
   /** 此刻窗口该播什么（契约的 `transient ?? base`）——只读，不动计时 */
-  function display(sm: PetStateMachine): PetState {
+  function display(sm: PetStateMachine): PetActionTarget {
     const { base, transient } = sm.getSnapshot()
     return transient ?? base
   }
@@ -33,7 +33,9 @@ describe("PetStateMachine", () => {
   /** 让在播的瞬时态按规范表走完，返回归位上报的状态 */
   function playOut(sm: PetStateMachine, ended: PetState[]): PetState {
     const { transient } = sm.getSnapshot()
-    if (transient === null) throw new Error("前置条件不成立：当前没有在播的瞬时态")
+    if (transient === null || isExtraActionKey(transient)) {
+      throw new Error("前置条件不成立：当前没有在播的 PetDex 瞬时态")
+    }
     vi.advanceTimersByTime(stateDurationMs(transient))
     const state = ended[ended.length - 1]
     if (state === undefined) throw new Error("闹钟到点了却没有上报归位状态")
@@ -328,5 +330,51 @@ describe("PetStateMachine", () => {
     expect(sm.pollIdle()).toBe("waving")
     expect(sm.resume()).toBe("idle")
     expect(sm.getSnapshot().transient).toBeNull()
+  })
+
+  it("WebM 身体：点击与空闲池自动纳入 extras，并按视频真实时长归位", () => {
+    const { sm, ended } = setup()
+    sm.setBody({
+      kind: "webm",
+      coverUrl: "tomo-res://char/1/cover.webp",
+      states: {
+        idle: [{ url: "tomo-res://char/1/states/idle.webm", durationMs: 2000 }],
+        waving: [{ url: "tomo-res://char/1/states/waving.webm", durationMs: 3200 }],
+      },
+      extras: [{ url: "tomo-res://char/1/states/extra-tea.webm", durationMs: 4100 }],
+      meta: { width: 384, height: 416, codec: "V_VP9" },
+    })
+
+    // 第一次点击：waving（3200ms）
+    expect(sm.handleClick()).toBe("waving")
+    vi.advanceTimersByTime(3199)
+    expect(ended).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(ended).toEqual(["idle"])
+
+    // 第二次点击：extra:0（4100ms）
+    expect(sm.handleClick()).toBe("extra:0")
+    vi.advanceTimersByTime(4099)
+    expect(ended).toEqual(["idle"])
+    vi.advanceTimersByTime(1)
+    expect(ended).toEqual(["idle", "idle"])
+  })
+
+  it("残缺 WebM 包缺少 failed 时不借用正向动作，但基础态照常归位", () => {
+    const { sm } = setup()
+    sm.setBody({
+      kind: "webm",
+      coverUrl: "tomo-res://char/1/cover.webp",
+      states: {
+        idle: [{ url: "tomo-res://char/1/states/idle.webm", durationMs: 2000 }],
+        waving: [{ url: "tomo-res://char/1/states/waving.webm", durationMs: 1500 }],
+      },
+      extras: [],
+      meta: { width: 384, height: 416, codec: "V_VP9" },
+    })
+
+    expect(sm.handleEvent("prompt-submit")).toBe("running")
+    expect(sm.handleEvent("turn-failure")).toBe("idle")
+    expect(sm.getSnapshot()).toEqual({ base: "idle", transient: null })
   })
 })

@@ -5,24 +5,27 @@
 import { contextBridge, ipcRenderer } from "electron"
 
 import type {
+  PetBodyDescriptor,
   PetBubbleAppearance,
   PetBubbleCommand,
   PetOutlineStyle,
-  PetState,
   PetToolbarAction,
   PetToolbarSettings,
 } from "../../src/shared/pet"
+import type { PetActionTarget } from "../../src/shared/pet-action"
 import { IPC } from "./ipc-channels"
+
+export type PetStateSignal = PetActionTarget | { state: PetActionTarget; variant?: number }
 
 contextBridge.exposeInMainWorld("tomoPet", {
   onSetScale: (cb: (scale: number) => void) =>
     ipcRenderer.on(IPC.petSetScale, (_e, scale: number) => cb(scale)),
-  onSetSource: (cb: (url: string) => void) =>
-    ipcRenderer.on(IPC.petSetSource, (_e, url: string) => cb(url)),
+  onSetSource: (cb: (source: string | PetBodyDescriptor) => void) =>
+    ipcRenderer.on(IPC.petSetSource, (_e, source: string | PetBodyDescriptor) => cb(source)),
   bodyError: (message: string) => ipcRenderer.send(IPC.petBodyError, message),
   actionError: (message: string) => ipcRenderer.send(IPC.petActionError, message),
-  onSetState: (cb: (state: PetState) => void) =>
-    ipcRenderer.on(IPC.petSetState, (_e, state: PetState) => cb(state)),
+  onSetState: (cb: (signal: PetStateSignal) => void) =>
+    ipcRenderer.on(IPC.petSetState, (_e, signal: PetStateSignal) => cb(signal)),
   onSetBubble: (cb: (command: PetBubbleCommand) => void) =>
     ipcRenderer.on(IPC.petSetBubble, (_e, command: PetBubbleCommand) =>
       cb(command),

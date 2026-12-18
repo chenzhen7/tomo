@@ -849,6 +849,7 @@ describe("extractBodyFromDir（已安装的宠物 → 角色身体）", () => {
       "spritesheet.webp": "sheet-bytes",
     })
     expect(s.archive.extractBodyFromDir(dir)).toEqual({
+      kind: "petdex",
       petJson: enc('{"slug":"boba","name":"Boba"}'),
       sheetName: "spritesheet.webp",
       sheet: enc("sheet-bytes"),
@@ -861,7 +862,9 @@ describe("extractBodyFromDir（已安装的宠物 → 角色身体）", () => {
       "pet.json": '{"slug":"boba"}',
       "spritesheet.png": "png-bytes",
     })
-    expect(s.archive.extractBodyFromDir(dir).sheetName).toBe("spritesheet.png")
+    const body = s.archive.extractBodyFromDir(dir)
+    expect(body.kind).toBe("petdex")
+    if (body.kind === "petdex") expect(body.sheetName).toBe("spritesheet.png")
   })
 
   it("空目录：明确说没有身体，不返回半个对象", () => {
@@ -902,5 +905,128 @@ describe("extractBodyFromDir（已安装的宠物 → 角色身体）", () => {
     // 走到这一步说明调用方压根没拿到可写的 BodyFiles——原身体一个字节都没被碰过
     expect(s.body.read(id).petJson).toEqual(BODY.petJson)
     expect(s.body.sheetName(id)).toBe("spritesheet.webp")
+  })
+})
+
+describe("v5 WebM 角色包导入与导出", () => {
+  function makePng(width: number, height: number): Uint8Array {
+    const png = new Uint8Array(24)
+    png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+    const view = new DataView(png.buffer)
+    view.setUint32(16, width, false)
+    view.setUint32(20, height, false)
+    return png
+  }
+
+  function loadTestWebm(): Uint8Array {
+    return new Uint8Array(
+      fs.readFileSync(path.resolve(__dirname, "../../../src/shared/__fixtures__/test-alpha.webm")),
+    )
+  }
+
+  it("纯 tomo-webm 身体包导入为静默宠物，且校验宽高比与 AlphaMode=1", () => {
+    const s = setup()
+    const webm = loadTestWebm()
+    const petJson = enc(
+      JSON.stringify({
+        format: "tomo-webm",
+        version: 1,
+        name: "提弗洛斯",
+        cover: "cover.png",
+        states: { idle: "states/idle.webm" },
+        extras: ["states/extra-tea.webm"],
+      }),
+    )
+    const zip = zipSync({
+      "pet.json": petJson,
+      "cover.png": makePng(384, 416),
+      "states/idle.webm": webm,
+      "states/extra-tea.webm": webm,
+    })
+    const id = s.archive.importCharacterFromBuffer(zip)
+    expect(s.characters.get(id)?.name).toBe("提弗洛斯")
+    expect(s.body.kind(id)).toBe("webm")
+
+    // 宽高比不一致时拒绝导入
+    const badRatioZip = zipSync({
+      "pet.json": petJson,
+      "cover.png": makePng(400, 400),
+      "states/idle.webm": webm,
+      "states/extra-tea.webm": webm,
+    })
+    expect(() => s.archive.importCharacterFromBuffer(badRatioZip)).toThrow(/宽高比不一致/)
+  })
+
+  it("v5 导出要求 6+1 核心态齐全，补齐后可导出 v5 并 round-trip 导入", () => {
+    const s = setup()
+    const id = s.characterService.create("提弗洛斯")
+    const webm = loadTestWebm()
+    // 缺 6+1 中的其他 6 个状态
+    s.body.write(id, {
+      kind: "webm",
+      petJson: enc(
+        JSON.stringify({
+          format: "tomo-webm",
+          version: 1,
+          cover: "cover.png",
+          states: { idle: "states/idle.webm" },
+        }),
+      ),
+      coverPath: "cover.png",
+      cover: makePng(192, 208),
+      videos: new Map([["states/idle.webm", webm]]),
+    })
+    for (const ev of [
+      "session-start",
+      "session-end",
+      "prompt-submit",
+      "turn-complete",
+      "turn-failure",
+      "permission-request",
+      "post-tool-use-failure",
+      "task-completed",
+    ] as const) {
+      const rel = `audio/${ev}.wav`
+      const abs = path.join(tmpDir, String(id), rel)
+      fs.mkdirSync(path.dirname(abs), { recursive: true })
+      fs.writeFileSync(abs, "wav")
+      s.events.addBinding(id, ev, rel, "台词")
+    }
+
+    const outZip = path.join(tmpDir, "out-v5.zip")
+    expect(() => s.archive.exportCharacter(id, outZip)).toThrow(/6\+1 核心动作/)
+
+    // 补齐 6+1 核心态后导出成功，manifest.version === 5
+    const fullStates = {
+      idle: "states/idle.webm",
+      running: "states/running.webm",
+      jumping: "states/jumping.webm",
+      waving: "states/waving.webm",
+      waiting: "states/waiting.webm",
+      failed: "states/failed.webm",
+      dragging: "states/dragging.webm",
+    }
+    s.body.write(id, {
+      kind: "webm",
+      petJson: enc(
+        JSON.stringify({
+          format: "tomo-webm",
+          version: 1,
+          cover: "cover.png",
+          states: fullStates,
+        }),
+      ),
+      coverPath: "cover.png",
+      cover: makePng(192, 208),
+      videos: new Map(Object.values(fullStates).map((rel) => [rel, webm])),
+    })
+    s.archive.exportCharacter(id, outZip)
+    const exported = unzipSync(new Uint8Array(fs.readFileSync(outZip)))
+    const manifest = JSON.parse(new TextDecoder().decode(exported["manifest.json"]))
+    expect(manifest.version).toBe(5)
+
+    // round-trip 导入
+    const importedId = s.archive.importCharacter(outZip)
+    expect(s.body.kind(importedId)).toBe("webm")
   })
 })

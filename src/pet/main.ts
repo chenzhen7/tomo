@@ -14,7 +14,12 @@ import { drawBubbleShape } from "@/pet/bubble"
 import { outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
 import { bubbleDurationMs } from "@/shared/bubble-duration"
 import { createPetToolbar } from "@/pet/toolbar"
-import { PET_STATE_KIND } from "@/shared/pet-action"
+import {
+  PET_STATE_KIND,
+  WEBM_STATE_KIND,
+  isExtraActionKey,
+  type PetActionTarget,
+} from "@/shared/pet-action"
 import {
   DEFAULT_PET_BUBBLE_FONT,
   DEFAULT_PET_BUBBLE_FONT_SIZE,
@@ -29,12 +34,16 @@ import {
   PET_BUBBLE_STYLES,
   PET_STATE_ROWS,
   PET_TOOLBAR_LANE_HEIGHT,
+  WEBM_ALL_STATES,
   frameStep,
+  resolveWebmState,
+  type PetBodyDescriptor,
   type PetBubbleAppearance,
   type PetBubbleTone,
   type PetOutlineStyle,
   type PetState,
   type SheetGeometry,
+  type WebmState,
 } from "@/shared/pet"
 
 const canvas = document.getElementById("pet") as HTMLCanvasElement
@@ -280,11 +289,22 @@ function setBubble(
 // 先用默认外观上色，避免设置到达前第一条气泡是无样式的裸盒；后续由主进程推送覆盖
 applyBubbleAppearance(appearance)
 
-/** 当前图集与帧几何；未就绪（加载中 / 加载失败 / 尚未收到来源）时为 null，此时一律不画 */
+/** 当前身体渲染引擎模式 */
+let bodyMode: "petdex" | "webm" | null = null
+/** PetDex 图集与帧几何；未就绪时为 null */
 let sheet: HTMLImageElement | ImageBitmap | null = null
 let geo: SheetGeometry | null = null
 
-let currentState: PetState = "idle"
+/** WebM 身体描述符、视频缓存池与当前播放中的视频元素 */
+let webmBody: Extract<PetBodyDescriptor, { kind: "webm" }> | null = null
+const webmVideoPool = new Map<string, HTMLVideoElement>()
+let activeVideo: HTMLVideoElement | null = null
+let activeVideoRvfcId: number | null = null
+let webmHitData: ImageData | null = null
+let sourceGeneration = 0
+
+let currentState: PetActionTarget = "idle"
+let currentVariant = 0
 let stateStartedAt = performance.now()
 /** 鼠标已按下（还没松开）。**按下不等于拖拽**——越过阈值才算 */
 let pressed = false
@@ -350,41 +370,195 @@ function syncBackingStore(): boolean {
 }
 syncBackingStore()
 
-function rowOf(state: PetState): number {
-  return PET_STATE_ROWS.indexOf(state)
+function rowOf(state: PetActionTarget): number {
+  return PET_STATE_ROWS.indexOf(state as PetState)
+}
+
+function normalizeStateSignal(
+  signal: PetActionTarget | { state: PetActionTarget; variant?: number },
+): { state: PetActionTarget; variant: number } {
+  if (typeof signal === "string") return { state: signal, variant: 0 }
+  return { state: signal.state, variant: signal.variant ?? 0 }
+}
+
+function isWebmTransient(target: PetActionTarget, resolved: WebmState): boolean {
+  if (isExtraActionKey(target)) return true
+  return WEBM_STATE_KIND[resolved] === "transient"
+}
+
+function getOrCreateVideo(url: string): HTMLVideoElement {
+  const existing = webmVideoPool.get(url)
+  if (existing) return existing
+  const video = document.createElement("video")
+  video.muted = true
+  video.playsInline = true
+  video.preload = "auto"
+  video.crossOrigin = "anonymous"
+  video.src = url
+  webmVideoPool.set(url, video)
+  return video
+}
+
+function cancelActiveRvfc() {
+  if (activeVideo && activeVideoRvfcId !== null && "cancelVideoFrameCallback" in activeVideo) {
+    activeVideo.cancelVideoFrameCallback(activeVideoRvfcId)
+  }
+  activeVideoRvfcId = null
+}
+
+function clearWebmEngine() {
+  cancelActiveRvfc()
+  if (activeVideo) {
+    activeVideo.pause()
+    activeVideo.onended = null
+  }
+  activeVideo = null
+  webmBody = null
+  webmHitData = null
+  for (const video of webmVideoPool.values()) {
+    video.pause()
+    video.onended = null
+    video.removeAttribute("src")
+    video.load()
+  }
+  webmVideoPool.clear()
+}
+
+function scheduleVideoFrame(video: HTMLVideoElement) {
+  if (video !== activeVideo) return
+  if ("requestVideoFrameCallback" in video) {
+    activeVideoRvfcId = video.requestVideoFrameCallback(() => {
+      if (video !== activeVideo) return
+      paintWebmFrame(video)
+      if (!video.paused && !video.ended) scheduleVideoFrame(video)
+    })
+  }
+}
+
+/** 按脚底居中 contain 将视频帧画到目标画布 */
+function drawContainVideo(
+  target: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  inset: number,
+) {
+  const vw = video.videoWidth
+  const vh = video.videoHeight
+  if (!vw || !vh) return
+  const { width, height } = target.canvas
+  const availW = Math.max(1, width - inset * 2)
+  const availH = Math.max(1, height - inset * 2)
+  const scale = Math.min(availW / vw, availH / vh)
+  const dw = vw * scale
+  const dh = vh * scale
+  const dx = inset + (availW - dw) / 2
+  const dy = inset + (availH - dh)
+  target.clearRect(0, 0, width, height)
+  target.imageSmoothingEnabled = true
+  target.imageSmoothingQuality = "high"
+  target.drawImage(video, 0, 0, vw, vh, dx, dy, dw, dh)
+}
+
+function applyWebmState(target: PetActionTarget, variant: number, forceRestart: boolean) {
+  if (!webmBody) return
+  let clipUrl: string | null = null
+  let clips: { url: string; durationMs: number }[] = []
+  let transient = false
+
+  if (isExtraActionKey(target)) {
+    const idx = Number(target.slice(6))
+    const clip = webmBody.extras[idx]
+    if (!clip) return
+    clipUrl = clip.url
+    clips = [clip]
+    transient = true
+  } else {
+    const resolved = resolveWebmState(target as PetState | WebmState, webmBody.states)
+    if (!resolved) return
+    clips = webmBody.states[resolved] ?? []
+    if (clips.length === 0) return
+    const vIdx = variant % clips.length
+    clipUrl = clips[vIdx].url
+    transient = isWebmTransient(target, resolved)
+  }
+
+  const nextVideo = getOrCreateVideo(clipUrl)
+  const sameVideo = nextVideo === activeVideo
+
+  if (!sameVideo) {
+    cancelActiveRvfc()
+    if (activeVideo) {
+      activeVideo.pause()
+      activeVideo.onended = null
+    }
+    activeVideo = nextVideo
+  }
+
+  nextVideo.onended = null
+  if (transient) {
+    nextVideo.loop = false
+    if (!sameVideo || forceRestart) {
+      nextVideo.currentTime = 0
+    }
+  } else if (clips.length > 1) {
+    nextVideo.loop = false
+    nextVideo.onended = () => {
+      if (nextVideo !== activeVideo) return
+      const nextVar = (variant + 1) % clips.length
+      currentVariant = nextVar
+      applyWebmState(target, nextVar, true)
+    }
+    if (!sameVideo || forceRestart) {
+      nextVideo.currentTime = 0
+    }
+  } else {
+    nextVideo.loop = true
+  }
+
+  if (nextVideo.readyState >= 2) {
+    paintWebmFrame(nextVideo)
+  }
+  scheduleVideoFrame(nextVideo)
+  void nextVideo.play().catch((err) => {
+    console.warn("[pet] WebM 视频播放失败:", err)
+  })
 }
 
 /**
  * 主进程下发状态。**基础态与拖拽态去重、瞬时态一律从头重播。**
- *
- * 基础态重复下发 = 无事发生，且不该把帧倒回第 0 帧；拖拽态同理，而且更致命——
- * mousemove 每个像素都会调它，重播会让拖拽动画全程冻在第 0 帧。
- *
- * 瞬时态正相反：同一个瞬时态**再次**下发的语义是"又发生了一次"，而主进程的闹钟已经按
- * 新的一轮重锚过了——去重会让画面冻在末帧干等它响（原先罕见：连着两次 `session-start`；
- * 但点击与空闲共用同一个动作池之后，撞上同一个动作是常态）。
- *
- * 分类的唯一事实源是 `PET_STATE_KIND`，不在这里另立名单。
  */
-function setState(state: PetState) {
-  if (state === currentState && PET_STATE_KIND[state] !== "transient") return
-  console.log(`[pet] setState ${currentState} → ${state}`)
-  currentState = state
+function setState(signal: PetActionTarget | { state: PetActionTarget; variant?: number }) {
+  const { state, variant } = normalizeStateSignal(signal)
+  if (bodyMode === "webm") {
+    const transient =
+      isExtraActionKey(state) ||
+      WEBM_STATE_KIND[(resolveWebmState(state as PetState | WebmState, webmBody?.states ?? {}) ?? "idle")] === "transient"
+    if (!transient && state === currentState && activeVideo) return
+    console.log(`[pet] setState(webm) ${currentState} → ${state}`)
+    currentState = state
+    currentVariant = variant
+    stateStartedAt = performance.now()
+    applyWebmState(state, variant, transient)
+    return
+  }
+
+  const petState = state as PetState
+  if (petState === currentState && PET_STATE_KIND[petState] !== "transient") return
+  console.log(`[pet] setState ${currentState} → ${petState}`)
+  currentState = petState
   stateStartedAt = performance.now()
 }
 
 /**
  * 当前应显示的帧下标；**null = 图集尚未就绪**，此时不画。
- * 纯函数：帧调度（逐帧节拍、瞬时态停末帧）全在 `frameStep`，这里只接线，不产生副作用。
- * 瞬时态什么时候算播完**不归本窗口管**——主进程按规范表自己定时归位，本窗口只负责画。
  */
 function currentFrame(now: number): number | null {
   if (!sheet || !geo) return null
+  const petState = currentState as PetState
   return frameStep(
-    currentState,
+    petState,
     now - stateStartedAt,
     // 瞬时态分类的唯一事实源（别在这里另立名单）
-    PET_STATE_KIND[currentState] === "transient",
+    PET_STATE_KIND[petState] === "transient",
   )
 }
 
@@ -455,18 +629,8 @@ let paintedKey: string | null = null
  * 描边 = 当前帧剪影按 8 方向平移后取并集，最后盖上原帧。剪影用 `source-in` 给 art 层
  * 整层染色得到：保留源图的抗锯齿边缘，硬阈值会把细线啃掉。
  */
-function paint(frame: number | null) {
-  if (!geo) return
-  if (frame === null) {
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    paintedKey = "none"
-    return
-  }
-  const row = rowOf(currentState)
+function drawCompositeWithOutline(inset: number) {
   const color = petOutlineColor(outlineStyle)
-  const inset = outlineInset()
-  drawSprite(artCtx, frame, row, inset)
-
   ctx.clearRect(0, 0, canvas.width, canvas.height)
   if (color !== null) {
     silhouetteCtx.clearRect(0, 0, silhouetteCanvas.width, silhouetteCanvas.height)
@@ -480,39 +644,136 @@ function paint(frame: number | null) {
     }
   }
   ctx.drawImage(artCanvas, 0, 0)
+}
+
+function paintWebmFrame(video: HTMLVideoElement) {
+  if (video.readyState < 2) return
+  syncBackingStore()
+  const inset = outlineInset()
+  drawContainVideo(artCtx, video, inset)
+  drawCompositeWithOutline(inset)
+  drawContainVideo(hitCtx, video, inset)
+  webmHitData = null
+}
+
+function paint(frame: number | null) {
+  if (bodyMode === "webm") {
+    if (activeVideo) paintWebmFrame(activeVideo)
+    return
+  }
+  if (!geo) return
+  if (frame === null) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    paintedKey = "none"
+    return
+  }
+  const row = rowOf(currentState)
+  const inset = outlineInset()
+  drawSprite(artCtx, frame, row, inset)
+  drawCompositeWithOutline(inset)
   paintedKey = `${currentState}|${row}|${frame}`
 }
 
 function loop(now: number) {
   // 跨显示器拖动时 DPR 会变，先对齐备份存储；尺寸变了就必须重画
   const resized = syncBackingStore()
-  if (!dragging && sheet) {
+  if (bodyMode === "petdex" && !dragging && sheet) {
     const frame = currentFrame(now)
     const key =
       frame === null
         ? "none"
         : `${currentState}|${rowOf(currentState)}|${frame}`
     if (resized || key !== paintedKey) paint(frame)
+  } else if (bodyMode === "webm" && resized && activeVideo) {
+    paintWebmFrame(activeVideo)
   }
   requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
 
-// ---------------------------------------------------------------- 图集来源（主进程下发）
+// ---------------------------------------------------------------- 身体来源（主进程下发）
 
-/**
- * 主进程下发身体图集 URL：解码 + 校验几何，失败则留空 + 回报
- * （错误要回到管理界面才看得见）。与管理界面共用 `loadPetSheet`——
- * 几何只能有一个裁判，两处各写一遍正是错位的来源。
- *
- * `pixelAccess: true` 是全仓**唯一**该开这个开关的地方：下面 `alphaAt` 要 `getImageData`
- * 读回像素，非 CORS 的图会把画布标记为污染、那一步直接抛 `SecurityError`。
- */
-async function setSource(url: string) {
+async function setSource(source: string | PetBodyDescriptor) {
+  const gen = ++sourceGeneration
   // 换身体/重建窗口时旧台词不再属于当前这只，先清掉
   setBubble(null)
+
+  if (typeof source !== "string" && source.kind === "webm") {
+    sheet = null
+    geo = null
+    clearWebmEngine()
+    bodyMode = "webm"
+    webmBody = source
+    syncBackingStore()
+
+    // 预加载所有核心态首变体；其余变体与 extras 在 total <= 16 时一并预加载，否则按需加载
+    const coreUrls: string[] = []
+    for (const s of WEBM_ALL_STATES) {
+      const clips = source.states[s]
+      if (clips?.[0]) coreUrls.push(clips[0].url)
+    }
+    const allUrls = [
+      ...Object.values(source.states).flatMap((arr) => (arr ?? []).map((c) => c.url)),
+      ...source.extras.map((c) => c.url),
+    ]
+    const preloadUrls = allUrls.length <= 16 ? allUrls : coreUrls
+    for (const url of preloadUrls) {
+      getOrCreateVideo(url)
+    }
+
+    const firstUrl = source.states.idle?.[0]?.url ?? preloadUrls[0]
+    if (!firstUrl) {
+      const message = "WebM 身体缺少可播放的视频"
+      console.error(`[pet] ${message}`)
+      window.tomoPet?.bodyError(message)
+      return
+    }
+    const firstVideo = getOrCreateVideo(firstUrl)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        if (firstVideo.readyState >= 2) {
+          resolve()
+          return
+        }
+        const onReady = () => {
+          cleanup()
+          resolve()
+        }
+        const onError = () => {
+          cleanup()
+          reject(new Error(`WebM 视频解码失败（${firstUrl}）`))
+        }
+        const cleanup = () => {
+          firstVideo.removeEventListener("loadeddata", onReady)
+          firstVideo.removeEventListener("error", onError)
+        }
+        firstVideo.addEventListener("loadeddata", onReady)
+        firstVideo.addEventListener("error", onError)
+      })
+      if (gen !== sourceGeneration) return
+      stateStartedAt = performance.now()
+      applyWebmState(currentState, currentVariant, true)
+      console.log(
+        `[pet] WebM 身体就绪（${source.meta.width}×${source.meta.height}，${source.meta.codec}）`,
+      )
+    } catch (e) {
+      if (gen !== sourceGeneration) return
+      clearWebmEngine()
+      bodyMode = null
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      const message = e instanceof Error ? e.message : String(e)
+      console.error(`[pet] WebM 身体加载失败：${message}`)
+      window.tomoPet?.bodyError(message)
+    }
+    return
+  }
+
+  const url = typeof source === "string" ? source : source.sheetUrl
+  clearWebmEngine()
+  bodyMode = "petdex"
   try {
     const loaded = await loadPetSheet(url, "sheet", { pixelAccess: true })
+    if (gen !== sourceGeneration) return
     sheet = loaded.image
     geo = loaded.geo
     // 备份存储只跟显示尺寸与 DPR 有关，与图集几何无关；这里对齐一次，命中检测画布同步
@@ -524,9 +785,11 @@ async function setSource(url: string) {
       `[pet] 图集就绪 ${url}（${loaded.geo.frameW}×${loaded.geo.frameH}，${loaded.geo.rows} 行）`,
     )
   } catch (e) {
+    if (gen !== sourceGeneration) return
     // 留空：不画任何东西（不保留上一只的图，也不退回任何兜底形象）
     sheet = null
     geo = null
+    bodyMode = null
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const message = `${e instanceof Error ? e.message : String(e)}（${url}）`
     console.error(`[pet] 身体图集加载失败：${message}`)
@@ -534,7 +797,7 @@ async function setSource(url: string) {
   }
 }
 
-window.tomoPet?.onSetSource((url) => void setSource(url))
+window.tomoPet?.onSetSource((source) => void setSource(source))
 
 // ---------------------------------------------------------------- 悬停穿透切换
 // 窗口默认 ignoreMouseEvents(forward)：事件穿透给下方窗口，但 mousemove 仍转发进来；
@@ -581,14 +844,22 @@ window.tomoPet?.onSetScale((scale) => {
 
 /** 窗口内坐标 → 画布坐标（画布贴底，上方是气泡带；画布可能是 N× 备份存储） */
 function alphaAt(clientX: number, clientY: number): number {
-  const frame = currentFrame(performance.now())
-  if (!geo || frame === null) return 0 // 图集未就绪：没有本体可命中，一律按穿透处理
   const rect = canvas.getBoundingClientRect()
-  // CSS 显示尺寸随设置缩放，备份存储还包含 DPR；不换算就会在高分辨率图集上
-  // 只命中左上角 1/N 的区域，表现为「宠物下半身能拖、上半身穿透」。
   const x = Math.floor(((clientX - rect.left) / rect.width) * canvas.width)
   const y = Math.floor(((clientY - rect.top) / rect.height) * canvas.height)
   if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return 0
+
+  if (bodyMode === "webm") {
+    if (!activeVideo || activeVideo.readyState < 2) return 0
+    if (!webmHitData) {
+      webmHitData = hitCtx.getImageData(0, 0, hitCanvas.width, hitCanvas.height)
+    }
+    const idx = (y * hitCanvas.width + x) * 4 + 3
+    return webmHitData.data[idx] ?? 0
+  }
+
+  const frame = currentFrame(performance.now())
+  if (!geo || frame === null) return 0 // 图集未就绪：没有本体可命中，一律按穿透处理
   drawHitFrame(frame, rowOf(currentState))
   return hitCtx.getImageData(x, y, 1, 1).data[3]
 }
@@ -641,7 +912,7 @@ let lastDragX = 0
 
 canvas.addEventListener("mousedown", (e) => {
   if (e.button !== 0) return
-  if (!sheet) return // 没有可碰的东西（留空态）
+  if (!sheet && !activeVideo) return // 没有可碰的东西（留空态）
   // 只记起点，**不立即 dragStart**：要等位移越过阈值，才知道这是一次拖拽还是一次点击。
   // 顺带修掉一个旧毛病——原地按下松开本来会白走一趟 dragEnd，让主进程写一次没变化的位置
   pressed = true
@@ -665,13 +936,17 @@ window.addEventListener("mousemove", (e) => {
     clearPendingClick()
     window.tomoPet?.dragStart(e.screenX, e.screenY)
   }
-  // 拖拽方向动画（事件状态映射契约 §4：拖拽播 running-left/right）
-  const dx = e.screenX - lastDragX
-  if (dx !== 0) {
-    lastDragX = e.screenX
-    // 换方向要重头播（走 setState 而非直接赋值，否则新方向从上一段的半截帧开始）
-    setState(dx > 0 ? "running-right" : "running-left")
-    paint(currentFrame(performance.now()))
+  // 拖拽动画（WebM 播统一 dragging；PetDex 按方向播 running-left/right）
+  if (bodyMode === "webm") {
+    setState("dragging")
+  } else {
+    const dx = e.screenX - lastDragX
+    if (dx !== 0) {
+      lastDragX = e.screenX
+      // 换方向要重头播（走 setState 而非直接赋值，否则新方向从上一段的半截帧开始）
+      setState(dx > 0 ? "running-right" : "running-left")
+      paint(currentFrame(performance.now()))
+    }
   }
   window.tomoPet?.dragMove(e.screenX, e.screenY)
 })

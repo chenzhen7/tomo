@@ -9,14 +9,15 @@ import {
   isPetToolbarAction,
   petWindowPosition,
   petToolbarPosition,
+  type PetBodyDescriptor,
   type PetBubbleAppearance,
   type PetBubbleTone,
   type PetInteractionKind,
   type PetBubbleCommand,
-  type PetState,
   type PetToolbarAction,
   type PetToolbarSettings,
 } from "../../../src/shared/pet"
+import type { PetActionTarget } from "../../../src/shared/pet-action"
 import type { SettingsRepository } from "../database/repository/SettingsRepository"
 import { IPC } from "../ipc-channels"
 
@@ -40,14 +41,15 @@ export class PetWindow {
   private win: BrowserWindow | null = null
   private dragOffset: { x: number; y: number } | null = null
   private dragging = false
-  /** 当前下发的图集 URL：相同的来源不重发，避免每次激活/切角色都重载图集闪一下 */
-  private currentSourceUrl: string | null = null
+  /** 当前下发的身体来源（string URL 或 PetBodyDescriptor）：相同的来源不重发，避免重载闪烁 */
+  private currentSource: string | PetBodyDescriptor | null = null
+  private currentSourceKey: string | null = null
   /** 窗口已就绪（页面加载完）后才发消息，否则下发的来源会丢在渲染进程挂载之前 */
   private ready = false
   /** 每次建窗递增：旧窗口的迟到回调据此判断自己是否已过期 */
   private generation = 0
-  private resumeState: () => PetState
-  private clickPet: () => PetState | null
+  private resumeState: () => PetActionTarget
+  private clickPet: () => PetActionTarget | null
   private onDoubleClick: () => void
   private onToolbarAction: (action: PetToolbarAction) => void
   private onBodyError: (message: string) => void
@@ -70,13 +72,13 @@ export class PetWindow {
        * 窗口只转发状态，不持有会过期的镜像：拖拽会挡住下发，而挡住的这段时间里状态机
        * 可能已经往前走了（瞬时态的闹钟到点就归位，不等任何人）。
        */
-      resumeState: () => PetState
+      resumeState: () => PetActionTarget
       /**
        * 用户点了宠物（原地按下松开，没越过拖拽阈值）→ 该播什么；`null` = 不响应
        * （比如 `failed` 正在播：失败是"需要用户知晓"的事实，优先级高于这一下戳）。
        * 与 `resumeState` 同一约定：窗口只转发，不持有状态的镜像，更不自己决定播什么。
        */
-      clickPet: () => PetState | null
+      clickPet: () => PetActionTarget | null
       /** 250ms 内的第二次点击：打开聊天窗口（单击动作由渲染进程延迟判定后照常发） */
       onDoubleClick?: () => void
       onToolbarAction?: (action: PetToolbarAction) => void
@@ -113,31 +115,33 @@ export class PetWindow {
    * 已验证的恢复方式，也与用户手动「关/开桌宠」等价。
    */
   private handleDisplayMetricsChanged = () => {
-    if (!this.win || !this.currentSourceUrl) return
+    if (!this.win || !this.currentSource) return
     if (this.displayChangeTimer !== null) clearTimeout(this.displayChangeTimer)
     this.displayChangeTimer = setTimeout(() => {
       this.displayChangeTimer = null
-      const url = this.currentSourceUrl
-      if (!url || !this.win) return
+      const source = this.currentSource
+      if (!source || !this.win) return
       console.log("[tomo] 显示模式变化，重建宠物窗口以恢复输入")
       this.hide()
-      this.applySource(url)
+      this.applySource(source)
     }, DISPLAY_CHANGE_SETTLE_MS)
   }
 
   /**
-   * 应用身体图集 URL：`null` = 当前 Agent 没有激活角色**或激活角色没有身体**，销毁窗口；
-   * 有 URL 则确保窗口存在并把图集 URL 下发渲染进程（页面就绪前先记下，`did-finish-load` 补发）。
+   * 应用身体来源：`null` = 当前 Agent 没有激活角色**或激活角色没有身体**，销毁窗口；
+   * 有来源则确保窗口存在并下发渲染进程（页面就绪前先记下，`did-finish-load` 补发）。
    */
-  applySource(url: string | null) {
-    if (!url) {
+  applySource(source: string | PetBodyDescriptor | null) {
+    if (!source) {
       this.hide()
       return
     }
     this.ensureWindow()
-    if (this.currentSourceUrl !== url) {
-      this.currentSourceUrl = url
-      this.send(IPC.petSetSource, url)
+    const key = typeof source === "string" ? source : JSON.stringify(source)
+    if (this.currentSourceKey !== key) {
+      this.currentSource = source
+      this.currentSourceKey = key
+      this.send(IPC.petSetSource, source)
     }
   }
 
@@ -261,10 +265,10 @@ export class PetWindow {
   }
 
   /** 状态机下发状态；拖拽中不下发（契约：拖拽最高优先级，松手时按状态机当时的真相补发） */
-  setState(state: PetState) {
+  setState(state: PetActionTarget, variant?: number) {
     console.log(`[tomo] 宠物状态 → ${state}${this.dragging ? "（拖拽中，暂不打断）" : ""}`)
     if (this.dragging) return
-    this.send(IPC.petSetState, state)
+    this.send(IPC.petSetState, variant !== undefined ? { state, variant } : state)
   }
 
   /**
@@ -303,7 +307,8 @@ export class PetWindow {
     }
     this.dragging = false
     this.dragOffset = null
-    this.currentSourceUrl = null
+    this.currentSource = null
+    this.currentSourceKey = null
     const win = this.win
     // 先自己清引用再 destroy：closed 是异步的，中间任何一次 applySource 都不能拿到已销毁的窗口。
     // 旧窗口迟到的 closed 回调由 generation 守卫挡住，不会误清新窗口的字段
@@ -345,7 +350,8 @@ export class PetWindow {
       if (this.generation === gen) {
         this.win = null
         this.ready = false
-        this.currentSourceUrl = null
+        this.currentSource = null
+        this.currentSourceKey = null
       }
     })
 
@@ -371,7 +377,7 @@ export class PetWindow {
       this.ready = true
       // 页面就绪前下发的来源与状态都会丢，这里各补一次
       this.send(IPC.petSetScale, this.scale)
-      if (this.currentSourceUrl) this.send(IPC.petSetSource, this.currentSourceUrl)
+      if (this.currentSource) this.send(IPC.petSetSource, this.currentSource)
       this.send(IPC.petSetState, this.resumeState())
       this.refreshToolbar()
       this.refreshBubbleSettings()

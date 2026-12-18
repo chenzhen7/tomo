@@ -1,12 +1,21 @@
 import { isAbstractEvent, type AbstractEvent } from "../../../src/shared/events"
-import { stateDurationMs, type PetState } from "../../../src/shared/pet"
+import {
+  resolveWebmState,
+  stateDurationMs,
+  type PetBodyDescriptor,
+  type PetState,
+  type WebmState,
+} from "../../../src/shared/pet"
 import {
   IDLE_SILENCE_MS,
   INTERACTION_ACTIONS,
   PET_ACTION,
   canInterrupt,
+  isExtraActionKey,
   nextIdleDelayMs,
   type BaseState,
+  type ExtraActionKey,
+  type PetActionTarget,
   type TransientOrigin,
   type TransientState,
 } from "../../../src/shared/pet-action"
@@ -29,9 +38,15 @@ import {
 
 export class PetStateMachine {
   private base: BaseState = "idle"
-  private transient: TransientState | null = null
+  private transient: TransientState | ExtraActionKey | null = null
   /** 在播瞬时态的成因（`transient === null` 时无意义） */
   private transientOrigin: TransientOrigin = "event"
+  /** 当前瞬时态的定时时长（ms），用于 resume() 重锚 */
+  private transientDurationMs = 0
+  /** 当前选中的变体下标（WebM 多变体场景） */
+  private transientVariant = 0
+  /** 当前身体描述符（null 或 petdex 时走 PetDex 规范时长） */
+  private body: PetBodyDescriptor | null = null
   /** pre-compact 存档的基础态；任何其他改基础态的事件都让它作废 */
   private compactReturnBase: BaseState | null = null
   /** 瞬时态归位闹钟：换瞬时时重排，reset 时清掉 */
@@ -54,11 +69,21 @@ export class PetStateMachine {
     this.onTransientEnd = deps.onTransientEnd
   }
 
+  /** 更新当前角色身体描述符（用于 WebM 变体时长、extras 池与缺失态回退） */
+  setBody(body: PetBodyDescriptor | null) {
+    this.body = body
+  }
+
+  /** 当前瞬时态选中的变体下标（PetDex 恒为 0） */
+  getTransientVariant(): number {
+    return this.transientVariant
+  }
+
   /**
    * 事件到达 → 返回应切换到的显示状态；null = 无视觉变化。
    * 基础态迁移永远接受；瞬时态播放期间的基础态迁移只更新内部，播完归新基础态。
    */
-  handleEvent(event: AbstractEvent): PetState | null {
+  handleEvent(event: AbstractEvent): PetActionTarget | null {
     // 每一个事件都算"有动静"，**包括不驱动状态的 subagent-***——后台跑着子任务时基础态
     // 可能仍停在 idle，但那时候绝不该冒空闲小动作。所以这行必须在下面所有 return 之前
     this.lastActivityAt = Date.now()
@@ -83,6 +108,14 @@ export class PetStateMachine {
     if (!action.transient) {
       return this.transient ? null : this.base
     }
+    // WebM 身体且该瞬时态（及回退链）完全缺失时，不阻塞基础态迁移，直接返回基础态变化
+    const resolvedWebm =
+      this.body?.kind === "webm"
+        ? resolveWebmState(action.transient, this.body.states)
+        : action.transient
+    if (resolvedWebm === null) {
+      return action.base && !this.transient ? this.base : null
+    }
     // 同级或更低优先级不打断（动画单轨，契约规则 2）；「点击→点击」是那条规则唯一的例外
     if (
       this.transient &&
@@ -93,7 +126,8 @@ export class PetStateMachine {
     ) {
       return null
     }
-    this.startTransient(action.transient, "event")
+    const { durationMs, variant } = this.pickDurationAndVariant(resolvedWebm)
+    this.startTransient(action.transient, "event", durationMs, variant)
     return this.transient
   }
 
@@ -104,7 +138,7 @@ export class PetStateMachine {
    * （失败是"需要用户知晓"的事实，优先级高于用户这一下戳），而点击也**不推进轮换游标**
    * ——没播出去的动作不该占掉池子里的下一格。
    */
-  handleClick(): PetState | null {
+  handleClick(): PetActionTarget | null {
     this.lastActivityAt = Date.now()
     return this.playInteraction("interaction")
   }
@@ -118,7 +152,7 @@ export class PetStateMachine {
    * 主进程自己计时的那一个）。空闲是"可能该动、也可能不该动"的轮询式判断，让调用方驱动，
    * 本类就仍然是个可以被假时钟完全驯服的纯逻辑体。
    */
-  pollIdle(): PetState | null {
+  pollIdle(): PetActionTarget | null {
     // ① 基础态不是 idle：Agent 正在干活 / 等你授权 / 压缩中，宠物都不该自娱
     if (this.base !== "idle") return null
     // ② 已有瞬时态在播（事件、上一次点击或上一次空闲动画），不抢
@@ -135,8 +169,10 @@ export class PetStateMachine {
   }
 
   /** 点击与空闲共用的开播路径：选动作 → 过优先级 → 推进游标 → 起闹钟 */
-  private playInteraction(origin: "interaction" | "idle"): PetState | null {
-    const next = INTERACTION_ACTIONS[this.interactionCursor % INTERACTION_ACTIONS.length]
+  private playInteraction(origin: "interaction" | "idle"): PetActionTarget | null {
+    const pool = this.interactionPool()
+    if (pool.length === 0) return null
+    const next = pool[this.interactionCursor % pool.length]
     if (
       this.transient &&
       !canInterrupt(
@@ -148,8 +184,42 @@ export class PetStateMachine {
     }
     // 只有真正播出去的动作才推进游标：被挡下的那一次没播，不该占掉池子里的下一格
     this.interactionCursor++
-    this.startTransient(next, origin)
+    const { durationMs, variant } = this.pickDurationAndVariant(next)
+    this.startTransient(next, origin, durationMs, variant)
     return this.transient
+  }
+
+  private interactionPool(): readonly (TransientState | ExtraActionKey)[] {
+    if (this.body?.kind !== "webm") return INTERACTION_ACTIONS
+    const pool: (TransientState | ExtraActionKey)[] = []
+    for (const s of INTERACTION_ACTIONS) {
+      if (this.body.states[s]?.length) pool.push(s)
+    }
+    for (let i = 0; i < this.body.extras.length; i++) {
+      pool.push(`extra:${i}`)
+    }
+    return pool
+  }
+
+  private pickDurationAndVariant(
+    target: TransientState | WebmState | ExtraActionKey,
+  ): { durationMs: number; variant: number } {
+    if (this.body?.kind === "webm") {
+      if (isExtraActionKey(target)) {
+        const idx = Number(target.slice(6))
+        const clip = this.body.extras[idx]
+        return { durationMs: clip?.durationMs ?? 1200, variant: 0 }
+      }
+      const clips = this.body.states[target]
+      if (clips && clips.length > 0) {
+        const variant = Math.floor(Math.random() * clips.length)
+        return { durationMs: clips[variant].durationMs, variant }
+      }
+    }
+    if (isExtraActionKey(target)) {
+      return { durationMs: 1200, variant: 0 }
+    }
+    return { durationMs: stateDurationMs(target as PetState), variant: 0 }
   }
 
   /**
@@ -164,11 +234,14 @@ export class PetStateMachine {
    * 点击是几秒前的一次按压、空闲是一次没人看见的自娱，补播它们是**撒谎**；而且点击的
    * 优先级（1.5）会在补播的这几百毫秒里挡掉真正的 Agent 动画。直接丢弃。
    */
-  resume(): PetState {
+  resume(): PetActionTarget {
     this.lastActivityAt = Date.now()
     if (this.transient) {
-      if (this.transientOrigin === "event") this.armTransient(this.transient)
-      else this.clearTransient()
+      if (this.transientOrigin === "event") {
+        this.armTransient(this.transientDurationMs || 1200)
+      } else {
+        this.clearTransient()
+      }
     }
     return this.transient ?? this.base
   }
@@ -184,20 +257,29 @@ export class PetStateMachine {
     return this.base
   }
 
-  private startTransient(state: TransientState, origin: TransientOrigin) {
+  private startTransient(
+    state: TransientState | ExtraActionKey,
+    origin: TransientOrigin,
+    durationMs: number,
+    variant: number,
+  ) {
     this.transient = state
     this.transientOrigin = origin
-    this.armTransient(state)
+    this.transientDurationMs = durationMs
+    this.transientVariant = variant
+    this.armTransient(durationMs)
   }
 
-  /** 按规范表给瞬时态定时：到点自己归位，不等人回报 */
-  private armTransient(state: TransientState) {
+  /** 按真实/规范时长给瞬时态定时：到点自己归位，不等人回报 */
+  private armTransient(durationMs: number) {
     this.clearTimer()
     this.timer = setTimeout(() => {
       this.timer = null
       this.transient = null
+      this.transientDurationMs = 0
+      this.transientVariant = 0
       this.onTransientEnd(this.base)
-    }, stateDurationMs(state))
+    }, durationMs)
   }
 
   private clearTransient() {
@@ -211,7 +293,7 @@ export class PetStateMachine {
   }
 
   /** 测试/调试快照 */
-  getSnapshot(): { base: BaseState; transient: TransientState | null } {
+  getSnapshot(): { base: BaseState; transient: TransientState | ExtraActionKey | null } {
     return { base: this.base, transient: this.transient }
   }
 }

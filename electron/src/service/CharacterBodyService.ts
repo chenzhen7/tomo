@@ -1,13 +1,26 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { PET_BODY_JSON, PET_SPRITESHEET_NAMES } from "../../../src/shared/pet"
+import {
+  PET_BODY_JSON,
+  PET_SPRITESHEET_NAMES,
+  WEBM_ALL_STATES,
+  WEBM_COVER_NAMES,
+  isSafeRelPath,
+  isWebmPetJsonObject,
+  parseWebmPetJson,
+  type PetBodyDescriptor,
+  type PetBodyKind,
+  type WebmClipDescriptor,
+  type WebmState,
+} from "../../../src/shared/pet"
 import { tomoResUrl } from "../../../src/shared/tomo-res-url"
+import { probeWebm, type WebmProbeResult } from "../../../src/shared/webm-probe"
 import type { CharacterRepository } from "../database/repository/CharacterRepository"
 import { characterDir } from "./characterDir"
 
-/** 一份身体段的字节内容（pet.json 原文 + 图集文件名与字节） */
-export interface BodyFiles {
+export interface PetdexBodyFiles {
+  kind?: "petdex"
   /** pet.json 的原始字节（原样落盘，不做解析改写） */
   petJson: Uint8Array
   /** 图集文件名，必须是 PET_SPRITESHEET_NAMES 之一（PetDex 规范钉死） */
@@ -15,23 +28,36 @@ export interface BodyFiles {
   sheet: Uint8Array
 }
 
+export interface WebmBodyFiles {
+  kind: "webm"
+  petJson: Uint8Array
+  coverPath: string
+  cover: Uint8Array
+  /** 包内/目录内相对路径（如 `states/idle.webm`）→ 字节 */
+  videos: Map<string, Uint8Array>
+}
+
+/** 一份身体段的字节内容（PetDex 图集或 tomo-webm 透明视频包） */
+export type BodyFiles = PetdexBodyFiles | WebmBodyFiles
+
 /**
- * 角色身体段（PetDex 的 `pet.json` + `spritesheet.(webp|png)`）的磁盘读写。
+ * 角色身体段（PetDex 的 `pet.json` + `spritesheet.(webp|png)` 或 `tomo-webm` 的
+ * `pet.json` + `cover.(webp|png)` + `states/*.webm`）的磁盘读写。
  * 文件在**角色目录根级**，与包内结构一致（角色目录 = 包本体），**存在即事实、不进 DB**——
  * 复制/删除角色目录天然带走身体，也不会与 DB 漂移。
- *
- * 本服务不校验图集几何：那是渲染器加载时的判定（失败留空 + 上报），导入侧不假装能预判。
  */
 export class CharacterBodyService {
   private charactersRoot: string
   private characters: CharacterRepository
+  /** 按 `absPath:mtimeMs:size` 缓存 WebM 头探测结果，避免列表刷新重复读盘 */
+  private probeCache = new Map<string, WebmProbeResult>()
 
   constructor(charactersRoot: string, characters: CharacterRepository) {
     this.charactersRoot = charactersRoot
     this.characters = characters
   }
 
-  /** 该角色身体图集的文件名；没有身体 → null */
+  /** 该角色身体图集的文件名（仅 PetDex 有效）；没有身体或为 WebM → null */
   sheetName(characterId: number): string | null {
     const dir = this.dirOf(characterId)
     for (const name of PET_SPRITESHEET_NAMES) {
@@ -40,48 +66,171 @@ export class CharacterBodyService {
     return null
   }
 
-  /** 该角色是否有身体（pet.json 与图集**同时**存在才算） */
+  /** 当前身体类型；不完整或无身体 → null */
+  kind(characterId: number): PetBodyKind | null {
+    const dir = this.dirOf(characterId)
+    const petJsonPath = path.join(dir, PET_BODY_JSON)
+    if (!fs.existsSync(petJsonPath)) return null
+
+    const raw = this.tryReadJson(petJsonPath)
+    if (raw && isWebmPetJsonObject(raw)) {
+      try {
+        const parsed = parseWebmPetJson(raw)
+        if (!fs.existsSync(path.join(dir, parsed.cover))) return null
+        const hasAnyVideo =
+          Object.values(parsed.states).some((list) =>
+            list?.some((rel) => fs.existsSync(path.join(dir, rel))),
+          ) || parsed.extras.some((rel) => fs.existsSync(path.join(dir, rel)))
+        return hasAnyVideo ? "webm" : null
+      } catch {
+        // pet.json 非法或残缺时视为无有效身体，由调用方按无身体处理
+        return null
+      }
+    }
+
+    return this.sheetName(characterId) !== null ? "petdex" : null
+  }
+
+  /** 该角色是否有完整身体 */
   has(characterId: number): boolean {
-    return this.pairedSheetName(characterId) !== null
+    return this.kind(characterId) !== null
   }
 
   /**
-   * 「该角色该显示哪张图集」：**没有身体 → null**（宠物窗口隐藏、界面显示"还没有宠物"）。
-   * 宠物窗口与管理界面 PetPreview 共用这一份解析。
-   *
-   * **URL 必须内容寻址**（尾缀 `?v=<mtimeMs>-<size>` 指纹）：「更换身体」是同址换内容
-   * （PetDex 钉死文件名），不带指纹会让来源去重、解码缓存、浏览器缓存集体命中旧图，
-   * 表现为「换完宠物不换脸」。协议处理器只看 pathname，query 零成本。
+   * PetDex 图集 URL（带内容指纹 `?v=<mtimeMs>-<size>`）；
+   * 没有身体或当前是 WebM 身体 → null。
    */
   sheetUrl(characterId: number): string | null {
-    const name = this.pairedSheetName(characterId)
+    if (this.kind(characterId) !== "petdex") return null
+    const name = this.sheetName(characterId)
     if (!name) return null
-    const { mtimeMs, size } = fs.statSync(path.join(this.dirOf(characterId), name))
-    return `${tomoResUrl(characterId, name)}?v=${mtimeMs}-${size}`
+    return this.resUrlWithFingerprint(characterId, name)
   }
 
   /**
-   * 成对存在的图集文件名；只图集没 pet.json（或反之）一律视为**残缺**、不当身体用——
-   * 半状态会让"有没有身体"在不同地方得到不同答案。has() 与 sheetUrl() 共用这一条判定。
+   * 静态预览 URL：PetDex 返回图集 URL，WebM 返回 `cover.(webp|png)` URL。
    */
-  private pairedSheetName(characterId: number): string | null {
+  coverUrl(characterId: number): string | null {
+    const desc = this.bodyDescriptor(characterId)
+    if (!desc) return null
+    return desc.kind === "petdex" ? desc.sheetUrl : desc.coverUrl
+  }
+
+  /**
+   * 统一身体描述符（主进程 ↔ 渲染进程 / 宠物窗口共用）。
+   */
+  bodyDescriptor(characterId: number): PetBodyDescriptor | null {
+    const k = this.kind(characterId)
+    if (!k) return null
+    if (k === "petdex") {
+      const name = this.sheetName(characterId)
+      if (!name) return null
+      return {
+        kind: "petdex",
+        sheetUrl: this.resUrlWithFingerprint(characterId, name),
+      }
+    }
+
     const dir = this.dirOf(characterId)
-    const name = this.sheetName(characterId)
-    if (!name || !fs.existsSync(path.join(dir, PET_BODY_JSON))) return null
-    return name
+    const raw = this.tryReadJson(path.join(dir, PET_BODY_JSON))
+    if (!raw) return null
+    const parsed = parseWebmPetJson(raw)
+    const coverUrl = this.resUrlWithFingerprint(characterId, parsed.cover)
+
+    let meta: { width: number; height: number; codec: string } | null = null
+    const states: Partial<Record<WebmState, WebmClipDescriptor[]>> = {}
+    for (const state of WEBM_ALL_STATES) {
+      const rels = parsed.states[state]
+      if (!rels || rels.length === 0) continue
+      const clips: WebmClipDescriptor[] = []
+      for (const rel of rels) {
+        const abs = path.join(dir, rel)
+        if (!fs.existsSync(abs)) continue
+        const probe = this.probeCached(abs)
+        if (!meta) meta = { width: probe.width, height: probe.height, codec: probe.codec }
+        clips.push({
+          url: this.resUrlWithFingerprint(characterId, rel),
+          durationMs: probe.durationMs,
+        })
+      }
+      if (clips.length > 0) states[state] = clips
+    }
+
+    const extras: WebmClipDescriptor[] = []
+    for (const rel of parsed.extras) {
+      const abs = path.join(dir, rel)
+      if (!fs.existsSync(abs)) continue
+      const probe = this.probeCached(abs)
+      if (!meta) meta = { width: probe.width, height: probe.height, codec: probe.codec }
+      extras.push({
+        url: this.resUrlWithFingerprint(characterId, rel),
+        durationMs: probe.durationMs,
+      })
+    }
+
+    return {
+      kind: "webm",
+      coverUrl,
+      states,
+      extras,
+      meta: meta ?? { width: 0, height: 0, codec: "V_VP9" },
+    }
   }
 
   /** 读身体段原始字节（导出用）；没有身体抛错，由调用方决定文案 */
   read(characterId: number): BodyFiles {
-    const name = this.sheetName(characterId)
     const dir = this.dirOf(characterId)
-    if (!name) throw new Error("角色没有身体（缺少 spritesheet.webp / spritesheet.png）")
     const petJsonPath = path.join(dir, PET_BODY_JSON)
-    if (!fs.existsSync(petJsonPath)) {
+    const hasPetJson = fs.existsSync(petJsonPath)
+    const name = this.sheetName(characterId)
+    if (!hasPetJson && !name) {
+      throw new Error("角色没有身体（缺少 pet.json 与身体文件）")
+    }
+    if (!hasPetJson) {
       throw new Error(`角色缺少 ${PET_BODY_JSON}（身体段不完整）`)
     }
+    const petJson = new Uint8Array(fs.readFileSync(petJsonPath))
+    const raw = this.tryReadJson(petJsonPath)
+    if (raw && isWebmPetJsonObject(raw)) {
+      const parsed = parseWebmPetJson(raw)
+      const coverAbs = path.join(dir, parsed.cover)
+      if (!fs.existsSync(coverAbs)) {
+        throw new Error(`角色缺少封面文件：${parsed.cover}`)
+      }
+      const cover = new Uint8Array(fs.readFileSync(coverAbs))
+      const videos = new Map<string, Uint8Array>()
+      for (const rels of Object.values(parsed.states)) {
+        if (!rels) continue
+        for (const rel of rels) {
+          if (videos.has(rel)) continue
+          const abs = path.join(dir, rel)
+          if (!fs.existsSync(abs)) {
+            throw new Error(`角色缺少动作视频：${rel}`)
+          }
+          videos.set(rel, new Uint8Array(fs.readFileSync(abs)))
+        }
+      }
+      for (const rel of parsed.extras) {
+        if (videos.has(rel)) continue
+        const abs = path.join(dir, rel)
+        if (!fs.existsSync(abs)) {
+          throw new Error(`角色缺少额外动作视频：${rel}`)
+        }
+        videos.set(rel, new Uint8Array(fs.readFileSync(abs)))
+      }
+      return {
+        kind: "webm",
+        petJson,
+        coverPath: parsed.cover,
+        cover,
+        videos,
+      }
+    }
+
+    if (!name) throw new Error("角色没有身体（缺少 spritesheet.webp / spritesheet.png）")
     return {
-      petJson: new Uint8Array(fs.readFileSync(petJsonPath)),
+      kind: "petdex",
+      petJson,
       sheetName: name,
       sheet: new Uint8Array(fs.readFileSync(path.join(dir, name))),
     }
@@ -89,24 +238,79 @@ export class CharacterBodyService {
 
   /**
    * 覆盖写入身体段（导入 / 更换身体）。
-   * **先清掉另一种扩展名的旧图集**：否则 `.webp` 与 `.png` 并存，`sheetName()` 取到的
-   * 是谁全凭探测顺序——那种"看起来生效了其实用的是旧图"的问题最难查。
+   * 写入前清理旧格式（PetDex 图集或旧 WebM `states/`、`cover.*`）的全部残留文件，
+   * 禁止同一角色目录下同时存在两种身体的资产。
    */
   write(characterId: number, files: BodyFiles) {
+    if (!this.characters.get(characterId)) throw new Error(`角色不存在：${characterId}`)
+    const dir = this.dirOf(characterId)
+    fs.mkdirSync(dir, { recursive: true })
+
+    if (files.kind === "webm") {
+      if (!isSafeRelPath(files.coverPath)) {
+        throw new Error(`非法的封面路径：${files.coverPath}`)
+      }
+      for (const rel of files.videos.keys()) {
+        if (!isSafeRelPath(rel)) {
+          throw new Error(`非法的视频路径：${rel}`)
+        }
+      }
+      this.cleanupOldBodyFiles(dir)
+      const coverTarget = path.join(dir, files.coverPath)
+      fs.mkdirSync(path.dirname(coverTarget), { recursive: true })
+      fs.writeFileSync(coverTarget, files.cover)
+      for (const [rel, data] of files.videos) {
+        const target = path.join(dir, rel)
+        fs.mkdirSync(path.dirname(target), { recursive: true })
+        fs.writeFileSync(target, data)
+      }
+      fs.writeFileSync(path.join(dir, PET_BODY_JSON), files.petJson)
+      return
+    }
+
     if (!(PET_SPRITESHEET_NAMES as readonly string[]).includes(files.sheetName)) {
       throw new Error(
         `非法的图集文件名：${files.sheetName}（只接受 ${PET_SPRITESHEET_NAMES.join(" / ")}）`,
       )
     }
-    if (!this.characters.get(characterId)) throw new Error(`角色不存在：${characterId}`)
-    const dir = this.dirOf(characterId)
-    fs.mkdirSync(dir, { recursive: true })
-    for (const name of PET_SPRITESHEET_NAMES) {
-      if (name === files.sheetName) continue
-      fs.rmSync(path.join(dir, name), { force: true })
-    }
+    this.cleanupOldBodyFiles(dir)
     fs.writeFileSync(path.join(dir, files.sheetName), files.sheet)
     fs.writeFileSync(path.join(dir, PET_BODY_JSON), files.petJson)
+  }
+
+  private cleanupOldBodyFiles(dir: string) {
+    for (const name of PET_SPRITESHEET_NAMES) {
+      fs.rmSync(path.join(dir, name), { force: true })
+    }
+    for (const name of WEBM_COVER_NAMES) {
+      fs.rmSync(path.join(dir, name), { force: true })
+    }
+    fs.rmSync(path.join(dir, "states"), { recursive: true, force: true })
+    fs.rmSync(path.join(dir, PET_BODY_JSON), { force: true })
+  }
+
+  private resUrlWithFingerprint(characterId: number, rel: string): string {
+    const { mtimeMs, size } = fs.statSync(path.join(this.dirOf(characterId), rel))
+    return `${tomoResUrl(characterId, rel)}?v=${mtimeMs}-${size}`
+  }
+
+  private probeCached(absPath: string): WebmProbeResult {
+    const { mtimeMs, size } = fs.statSync(absPath)
+    const key = `${absPath}:${mtimeMs}:${size}`
+    const cached = this.probeCache.get(key)
+    if (cached) return cached
+    const probed = probeWebm(new Uint8Array(fs.readFileSync(absPath)))
+    this.probeCache.set(key, probed)
+    return probed
+  }
+
+  private tryReadJson(filePath: string): unknown | null {
+    try {
+      return JSON.parse(fs.readFileSync(filePath, "utf-8"))
+    } catch {
+      // pet.json 损坏时返回 null，由上层按无身体处理
+      return null
+    }
   }
 
   private dirOf(characterId: number): string {
