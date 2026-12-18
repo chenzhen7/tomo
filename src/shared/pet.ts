@@ -39,6 +39,237 @@ export const PET_STATE_LABEL: Record<PetState, string> = {
   review: "检查中",
 }
 
+// ---------------------------------------------------------------- WebM 宠物包契约（tomo-webm）
+
+/** WebM 身体格式标识与版本（契约：docs/contracts/WebM宠物包格式.md） */
+export const WEBM_BODY_FORMAT = "tomo-webm"
+export const WEBM_BODY_VERSION = 1
+export const WEBM_COVER_NAMES = ["cover.webp", "cover.png"] as const
+export const WEBM_MAX_VARIANTS_PER_STATE = 8
+export const WEBM_MAX_EXTRAS = 16
+
+/** `6 + 1` 必选状态：6 个事件核心态 + 1 个统一拖拽态 */
+export const WEBM_CORE_STATES = [
+  "idle",
+  "running",
+  "jumping",
+  "waving",
+  "waiting",
+  "failed",
+  "dragging",
+] as const
+export type WebmCoreState = (typeof WEBM_CORE_STATES)[number]
+
+/** WebM 身体支持的所有状态键（含可选的 `review`） */
+export const WEBM_ALL_STATES = [...WEBM_CORE_STATES, "review"] as const
+export type WebmState = (typeof WEBM_ALL_STATES)[number]
+
+export const WEBM_STATE_LABEL: Record<WebmState, string> = {
+  idle: "待机",
+  running: "工作中",
+  jumping: "跳跃",
+  waving: "打招呼",
+  waiting: "等待",
+  failed: "失败",
+  dragging: "拖拽中",
+  review: "检查中",
+}
+
+export type PetBodyKind = "petdex" | "webm"
+
+export interface WebmClipDescriptor {
+  url: string
+  durationMs: number
+}
+
+/**
+ * 角色身体统一描述符（主进程 ↔ 渲染进程 / 宠物窗口共用）。
+ * PetDex 保留 `sheetUrl`；WebM 提供静态 `coverUrl`、各态变体清单、`extras` 与视频元信息。
+ */
+export type PetBodyDescriptor =
+  | {
+      kind: "petdex"
+      sheetUrl: string
+    }
+  | {
+      kind: "webm"
+      coverUrl: string
+      states: Partial<Record<WebmState, WebmClipDescriptor[]>>
+      extras: WebmClipDescriptor[]
+      meta: {
+        width: number
+        height: number
+        codec: string
+      }
+    }
+
+export interface WebmPetJson {
+  format: typeof WEBM_BODY_FORMAT
+  version: typeof WEBM_BODY_VERSION
+  name?: string
+  cover: string
+  states: Partial<Record<WebmState, string | string[]>>
+  extras?: string[]
+}
+
+export interface ParsedWebmPetJson {
+  format: typeof WEBM_BODY_FORMAT
+  version: typeof WEBM_BODY_VERSION
+  name?: string
+  cover: string
+  states: Partial<Record<WebmState, string[]>>
+  extras: string[]
+}
+
+/** 校验包内相对路径：禁止空串、绝对路径、盘符、反斜杠、`..` 穿越与控制字符 */
+export function isSafeRelPath(rel: unknown): rel is string {
+  if (typeof rel !== "string" || rel.length === 0) return false
+  if (rel.includes("\0") || rel.includes("\\") || rel.startsWith("/") || /^[a-zA-Z]:/.test(rel)) {
+    return false
+  }
+  const parts = rel.split("/")
+  return parts.every((seg) => seg.length > 0 && seg !== "." && seg !== "..")
+}
+
+function isWebmRelPath(rel: unknown): rel is string {
+  return isSafeRelPath(rel) && rel.toLowerCase().endsWith(".webm")
+}
+
+function isCoverRelPath(rel: unknown): rel is string {
+  if (!isSafeRelPath(rel)) return false
+  const lower = rel.toLowerCase()
+  return lower.endsWith(".webp") || lower.endsWith(".png")
+}
+
+/** 判别原始 `pet.json` 对象是否声明为 `tomo-webm` 格式 */
+export function isWebmPetJsonObject(raw: unknown): raw is Record<string, unknown> {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    !Array.isArray(raw) &&
+    (raw as Record<string, unknown>).format === WEBM_BODY_FORMAT
+  )
+}
+
+/**
+ * 解析并校验 `tomo-webm` 格式的 `pet.json`（规范化为数组形式，去重并校验路径安全与上限）。
+ */
+export function parseWebmPetJson(raw: unknown): ParsedWebmPetJson {
+  if (!isWebmPetJsonObject(raw)) {
+    throw new Error(`pet.json 缺少 "format": "${WEBM_BODY_FORMAT}"`)
+  }
+  if (raw.version !== WEBM_BODY_VERSION) {
+    throw new Error(`pet.json version 不支持（要求 ${WEBM_BODY_VERSION}）`)
+  }
+  if (!isCoverRelPath(raw.cover)) {
+    throw new Error("pet.json cover 必须是安全的 .webp 或 .png 相对路径")
+  }
+  let name: string | undefined
+  if (raw.name !== undefined) {
+    if (typeof raw.name !== "string" || raw.name.trim().length === 0) {
+      throw new Error("pet.json name 若提供则必须是非空字符串")
+    }
+    name = raw.name.trim()
+  }
+  if (typeof raw.states !== "object" || raw.states === null || Array.isArray(raw.states)) {
+    throw new Error("pet.json states 必须是对象")
+  }
+
+  const states: Partial<Record<WebmState, string[]>> = {}
+  const allowedStates = new Set<string>(WEBM_ALL_STATES)
+  for (const [key, val] of Object.entries(raw.states as Record<string, unknown>)) {
+    if (!allowedStates.has(key)) {
+      throw new Error(`pet.json states 包含未知状态：${key}`)
+    }
+    const list = typeof val === "string" ? [val] : Array.isArray(val) ? val : null
+    if (!list || list.length === 0) {
+      throw new Error(`pet.json states.${key} 必须是非空路径或路径数组`)
+    }
+    const deduped: string[] = []
+    const seen = new Set<string>()
+    for (const item of list) {
+      if (!isWebmRelPath(item)) {
+        throw new Error(`pet.json states.${key} 包含非法 .webm 路径：${String(item)}`)
+      }
+      if (!seen.has(item)) {
+        seen.add(item)
+        deduped.push(item)
+      }
+    }
+    if (deduped.length > WEBM_MAX_VARIANTS_PER_STATE) {
+      throw new Error(`pet.json states.${key} 变体数量超过上限（${WEBM_MAX_VARIANTS_PER_STATE}）`)
+    }
+    states[key as WebmState] = deduped
+  }
+
+  const extras: string[] = []
+  if (raw.extras !== undefined) {
+    if (!Array.isArray(raw.extras)) {
+      throw new Error("pet.json extras 必须是字符串数组")
+    }
+    const seen = new Set<string>()
+    for (const item of raw.extras) {
+      if (!isWebmRelPath(item)) {
+        throw new Error(`pet.json extras 包含非法 .webm 路径：${String(item)}`)
+      }
+      if (!seen.has(item)) {
+        seen.add(item)
+        extras.push(item)
+      }
+    }
+    if (extras.length > WEBM_MAX_EXTRAS) {
+      throw new Error(`pet.json extras 数量超过上限（${WEBM_MAX_EXTRAS}）`)
+    }
+  }
+
+  return {
+    format: WEBM_BODY_FORMAT,
+    version: WEBM_BODY_VERSION,
+    ...(name ? { name } : {}),
+    cover: raw.cover,
+    states,
+    extras,
+  }
+}
+
+/** 返回缺失的 `6 + 1` 必选状态列表 */
+export function missingWebmCoreStates(
+  states: Partial<Record<WebmState, readonly unknown[]>>,
+): WebmCoreState[] {
+  return WEBM_CORE_STATES.filter((s) => {
+    const arr = states[s]
+    return !arr || arr.length === 0
+  })
+}
+
+const WEBM_FALLBACK_CHAIN: Record<WebmState, readonly WebmState[]> = {
+  idle: ["idle"],
+  running: ["running", "idle"],
+  waiting: ["waiting", "idle"],
+  review: ["review", "running", "idle"],
+  dragging: ["dragging", "running", "idle"],
+  jumping: ["jumping", "waving"],
+  waving: ["waving", "jumping"],
+  failed: ["failed"],
+}
+
+/**
+ * WebM 缺失状态回退解析（契约：docs/contracts/WebM宠物包格式.md §4.2）。
+ * PetDex 专属的 `running-left`/`running-right` 会先映射为 `dragging`。
+ */
+export function resolveWebmState(
+  target: PetState | WebmState,
+  available: Partial<Record<WebmState, readonly unknown[]>>,
+): WebmState | null {
+  const normalized: WebmState =
+    target === "running-left" || target === "running-right" ? "dragging" : target
+  for (const candidate of WEBM_FALLBACK_CHAIN[normalized]) {
+    const list = available[candidate]
+    if (list && list.length > 0) return candidate
+  }
+  return null
+}
+
 /** 图集网格宽度（8）——**不是每行的帧数**（行内不填满是常态）；帧数见 `PET_STATE_FRAME_MS` */
 export const PET_SHEET_COLUMNS = 8
 

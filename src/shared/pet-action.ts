@@ -12,7 +12,7 @@
  */
 
 import { ABSTRACT_EVENTS, type AbstractEvent } from "./events"
-import type { PetState } from "./pet"
+import type { PetState, WebmState } from "./pet"
 
 // ---------------------------------------------------------------- 状态分类（契约 §1）
 
@@ -34,6 +34,27 @@ export const PET_STATE_KIND = {
   "running-left": "drag",
   "running-right": "drag",
 } as const satisfies Record<PetState, PetStateKind>
+
+/** WebM 8 个状态在状态机里的角色（`dragging` 取代 `running-left`/`running-right`） */
+export const WEBM_STATE_KIND = {
+  idle: "base",
+  running: "base",
+  waiting: "base",
+  review: "base",
+  waving: "transient",
+  jumping: "transient",
+  failed: "transient",
+  dragging: "drag",
+} as const satisfies Record<WebmState, PetStateKind>
+
+/** WebM 身体额外互动动作键（例如 `extra:0`） */
+export type ExtraActionKey = `extra:${number}`
+
+export function isExtraActionKey(value: string): value is ExtraActionKey {
+  return /^extra:\d+$/.test(value)
+}
+
+export type PetActionTarget = PetState | WebmState | ExtraActionKey
 
 /** 从分类表反推各层状态联合类型——分类只写一次，类型跟着走，不会漂移 */
 type StatesOfKind<K extends PetStateKind> = {
@@ -83,15 +104,19 @@ const INTERACTION_PRIORITY = 1.5
 const IDLE_PRIORITY = 0.5
 
 /** 该成因下的该状态有多"抢" */
-export function transientPriority(state: TransientState, origin: TransientOrigin): number {
+export function transientPriority(
+  state: TransientState | ExtraActionKey,
+  origin: TransientOrigin,
+): number {
   if (origin === "interaction") return INTERACTION_PRIORITY
   if (origin === "idle") return IDLE_PRIORITY
+  if (isExtraActionKey(state)) return IDLE_PRIORITY
   return TRANSIENT_PRIORITY[state]
 }
 
 /** 一个正在播（或想播）的瞬时态：状态 + 成因，两者共同决定优先级 */
 export interface TransientRef {
-  state: TransientState
+  state: TransientState | ExtraActionKey
   origin: TransientOrigin
 }
 

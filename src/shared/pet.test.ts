@@ -28,6 +28,11 @@ import {
   deriveSheetGeometry,
   frameAtMs,
   frameStep,
+  isSafeRelPath,
+  parseWebmPetJson,
+  missingWebmCoreStates,
+  resolveWebmState,
+  WEBM_CORE_STATES,
   previewGeometryError,
   sheetGeometryError,
   stateDurationMs,
@@ -465,5 +470,56 @@ describe("气泡外观契约", () => {
       null,
     ])
       expect(isPetBubbleFontSize(value)).toBe(false)
+  })
+})
+
+describe("WebM 宠物包契约（tomo-webm）", () => {
+  it("isSafeRelPath 拒绝路径穿越、绝对路径与反斜杠", () => {
+    expect(isSafeRelPath("states/idle.webm")).toBe(true)
+    expect(isSafeRelPath("cover.webp")).toBe(true)
+    for (const bad of ["", "/abs.webm", "../up.webm", "states/../x.webm", "a\\b.webm", "C:a.webm"]) {
+      expect(isSafeRelPath(bad)).toBe(false)
+    }
+  })
+
+  it("parseWebmPetJson 规范化单路径与数组并去重", () => {
+    const parsed = parseWebmPetJson({
+      format: "tomo-webm",
+      version: 1,
+      name: " 提弗洛斯 ",
+      cover: "cover.webp",
+      states: {
+        idle: ["states/idle-1.webm", "states/idle-1.webm", "states/idle-2.webm"],
+        running: "states/running.webm",
+      },
+      extras: ["states/extra-tea.webm", "states/extra-tea.webm"],
+    })
+    expect(parsed.name).toBe("提弗洛斯")
+    expect(parsed.states.idle).toEqual(["states/idle-1.webm", "states/idle-2.webm"])
+    expect(parsed.states.running).toEqual(["states/running.webm"])
+    expect(parsed.extras).toEqual(["states/extra-tea.webm"])
+  })
+
+  it("missingWebmCoreStates 检查 6+1 必选态（不含可选 review）", () => {
+    const full = Object.fromEntries(WEBM_CORE_STATES.map((s) => [s, ["states/a.webm"]]))
+    expect(missingWebmCoreStates(full)).toEqual([])
+    expect(missingWebmCoreStates({ idle: ["states/idle.webm"] })).toEqual([
+      "running",
+      "jumping",
+      "waving",
+      "waiting",
+      "failed",
+      "dragging",
+    ])
+  })
+
+  it("resolveWebmState 按契约回退（failed 不借用正向动作）", () => {
+    expect(resolveWebmState("review", { idle: ["a"] })).toBe("idle")
+    expect(resolveWebmState("review", { running: ["r"], idle: ["a"] })).toBe("running")
+    expect(resolveWebmState("running-left", { dragging: ["d"], idle: ["a"] })).toBe("dragging")
+    expect(resolveWebmState("running-right", { running: ["r"], idle: ["a"] })).toBe("running")
+    expect(resolveWebmState("jumping", { waving: ["w"] })).toBe("waving")
+    expect(resolveWebmState("waving", { idle: ["a"] })).toBeNull()
+    expect(resolveWebmState("failed", { waving: ["w"], idle: ["a"] })).toBeNull()
   })
 })

@@ -12,6 +12,7 @@ import type {
 } from "./affinity"
 import type { MemoryPanelView, MemoryStatus } from "./memory"
 import type { ThinkingSpec } from "./models"
+import type { PetBodyDescriptor } from "./pet"
 import type {
   CharacterVoice,
   TtsVoicePage,
@@ -436,8 +437,10 @@ export interface ChatWindowBounds {
 export interface ChatCharacter {
   id: number
   name: string
-  /** `tomo-res://` 图集 URL；null = 没有身体（预览退回首字占位） */
+  /** `tomo-res://` 图集 URL；WebM 或无身体时为 null */
   petSheetUrl: string | null
+  /** 统一身体描述符（PetDex 或 tomo-webm；没有身体时 null） */
+  petBody?: PetBodyDescriptor | null
   hasBody: boolean
   /** false = 人格为空，聊天使用内核提示词 */
   hasPersona: boolean

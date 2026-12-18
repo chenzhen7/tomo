@@ -10,6 +10,7 @@ import type { CharacterSettingsApi } from "./chat"
 import type { ChangelogRelease } from "./changelog"
 import type { AbstractEvent } from "./events"
 import type { EventAiFailureStage, EventAiSettingsView } from "./event-ai"
+import type { PetBodyDescriptor } from "./pet"
 import type {
   ModelSettingsView,
   ModelTestInput,
@@ -101,9 +102,11 @@ export interface CharacterInfo {
   id: number
   name: string
   createdAt: string
-  /** 身体图集 URL（`tomo-res://`，带内容指纹）；**没有身体 → null**（桌面上不出现、界面显示「还没有宠物」） */
+  /** 身体图集 URL（`tomo-res://`，带内容指纹）；**没有身体或为 WebM → null** */
   petSheetUrl: string | null
-  /** 有没有身体（= `petSheetUrl !== null`；UI 读它比反复判空更直白） */
+  /** 统一身体描述符（PetDex 或 tomo-webm；没有身体时 null） */
+  petBody?: PetBodyDescriptor | null
+  /** 有没有身体 */
   hasBody: boolean
 }
 
