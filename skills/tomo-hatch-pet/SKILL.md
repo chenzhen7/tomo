@@ -21,6 +21,10 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 - 推荐输出尺寸：`384x416` 或 `576x624`（`12:13` 比例，24 FPS）。
 - 容器要求：`DocType=webm`、`CodecID=V_VP9`、`AlphaMode=1`（`yuva420p` 透明通道）、时长 `300ms–15000ms`、单文件 `<= 10MB`、`cover <= 5MB`，且全包 `.webm` 与 `cover` 宽高比误差 `<= 1%`。
 - 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
+- **推荐动作时长（仅作节奏参考，不作硬性约束）**：
+  - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（前 1s 内尽快进入悬空态）、`review` **4–5s**；
+  - **瞬时反应态**：`jumping` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
+  - **额外互动 `extra-*`**：**3–6s**（低频触发且可被打断，可按表现需要适当放宽）；若所选模型最短档位为 `4s`（如 MiniMax / Veo），瞬时态直接按 `4s` 自然生成即可。
 
 ## 标准制作流程
 
