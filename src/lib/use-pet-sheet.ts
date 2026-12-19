@@ -28,7 +28,7 @@ export interface PetSheetState {
  *
  * `kind` 默认整图。市场列表那条第一列预览条要显式传 `"preview"`。
  * `pixelAccess` 必须与**同一页面里其他加载同一张图的调用方**保持一致，否则缓存键不同，
- * 同一张图集会被下载、解码两次（角色卡片就是这样被拆成两份解码的）。
+ * 同一张图集会被下载、解码两次。
  */
 export function usePetSheet(
   url: string | null,

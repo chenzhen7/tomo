@@ -307,25 +307,3 @@ html.window-maximized .window-titlebar {
   display: flex;
   flex-direction: column;
   }
-
-/* ---------------------------------------------------------------- 角色卡片底色
-   每张卡片把自己的角色色写在 style 上（--character-h / --character-c），
-   底色只铺一层很淡的氛围光，明度压住不跟形象色走，白/暗两套下文字对比度都不受角色影响。 */
-.character-card {
-  background:
-    radial-gradient(
-      130% 100% at 50% -10%,
-      oklch(0.72 calc(var(--character-c) * 0.8) var(--character-h) / 0.08),
-      transparent 62%
-    ),
-    var(--card);
-  }
-.dark .character-card {
-  background:
-    radial-gradient(
-      130% 100% at 50% -10%,
-      oklch(0.6 calc(var(--character-c) * 0.9) var(--character-h) / 0.14),
-      transparent 64%
-    ),
-    var(--card);
-  }

@@ -13,14 +13,9 @@ import { HugeiconsIcon } from "@hugeicons/react"
 
 import * as React from "react"
 
-import {
-  characterThemeVars,
-  sampleCharacterTheme,
-  type CharacterTheme,
-} from "@/chat/character-theme"
 import { IconAction } from "@/components/icon-action"
 import { PetPreview } from "@/components/pet-preview"
-import { characterHue, relativeTime } from "@/components/stats/format"
+import { relativeTime } from "@/components/stats/format"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -37,7 +32,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { loadPetSheet } from "@/lib/pet-sheet"
 import { usePetSheet } from "@/lib/use-pet-sheet"
 import { cn } from "@/lib/utils"
 import { VOICE_EVENTS, type CharacterCardInfo } from "@/lib/types"
@@ -49,67 +43,6 @@ import { VOICE_EVENTS, type CharacterCardInfo } from "@/lib/types"
 const CARD_SHEET_WIDTH = 1536
 
 /**
- * 卡片配色用的角色主题色：与聊天主题同一套采样算法，同一图集只采样一次。
- * 读像素必须走 CORS，并且和卡片预览用同一个解码宽度——缓存键里 pixelAccess / decodeWidth
- * 一旦不一致，同一张图集就会被解码两次。采样本来就会缩到 128×128，用缩放后的图不影响结果。
- * 采样失败只影响配色，卡片本身已有可见的坏图状态，留痕即可。
- */
-const tintCache = new Map<string, Promise<CharacterTheme | null>>()
-
-function loadCoverImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.crossOrigin = "anonymous"
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error(`加载封面失败：${url}`))
-    img.src = url
-  })
-}
-
-function sampleTint(sourceUrl: string, isCover = false): Promise<CharacterTheme | null> {
-  const cached = tintCache.get(sourceUrl)
-  if (cached) return cached
-  const task = (
-    isCover
-      ? loadCoverImage(sourceUrl).then((img) => sampleCharacterTheme(img))
-      : loadPetSheet(sourceUrl, "sheet", {
-          pixelAccess: true,
-          decodeWidth: CARD_SHEET_WIDTH,
-        }).then((sheet) => sampleCharacterTheme(sheet.image))
-  ).catch((err: unknown) => {
-    tintCache.delete(sourceUrl)
-    throw err
-  })
-  tintCache.set(sourceUrl, task)
-  return task
-}
-
-function useCharacterTint(sourceUrl: string | null, isCover = false): CharacterTheme | null {
-  const [sampled, setSampled] = React.useState<{
-    url: string
-    theme: CharacterTheme | null
-  } | null>(null)
-
-  React.useEffect(() => {
-    if (sourceUrl === null) return
-    let cancelled = false
-    void sampleTint(sourceUrl, isCover)
-      .then((theme) => {
-        if (!cancelled) setSampled({ url: sourceUrl, theme })
-      })
-      .catch((err: unknown) => {
-        console.error(`[characters] 提取角色主题色失败: ${sourceUrl}`, err)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [sourceUrl, isCover])
-
-  // 带上 URL 一起判：换图集时旧的采样结果不能继续用
-  return sampled !== null && sampled.url === sourceUrl ? sampled.theme : null
-}
-
-/**
  * 角色管理页的一张角色卡（画廊布局）。
  *
  * 宠物异常的两种情形在这里**必须一眼可辨**（决策 26）：
@@ -118,8 +51,7 @@ function useCharacterTint(sourceUrl: string | null, isCover = false): CharacterT
  * - 图集损坏：几何判定只在渲染进程做得出（主进程不解码图片），所以这里读 `usePetSheet`
  * 两种情况都指向同一个出口——详情页的宠物栏（宠物配置的唯一入口）。
  *
- * 舞台底色由角色 id + 名字稳定取色（`characterHue`，与统计页头像同源），
- * 这样同一角色在任何页面的配色都一致，且不需要落库。
+ * 舞台底色与详情页宠物栏一致，使用中性点阵，不跟随角色形象换色。
  */
 export function CharacterCard({
   character,
@@ -185,48 +117,34 @@ export function CharacterCard({
     }
   }, [inView, isWebm, webmIdleUrl])
 
-  // 预览与主题色采样都用 CORS、同一解码宽度：本地图集走 tomo-res（协议已回
-  // Access-Control-Allow-Origin），两处同键才共用一份缩放后的解码（见 sampleTint 的说明）
+  // 预览解码走 tomo-res 协议；两个调用方必须用同一 decodeWidth 才能共用一个缓存键
   const sheetUrl = !isWebm && nearView ? character.petSheetUrl : null
   const { error } = usePetSheet(sheetUrl, "sheet", {
-    pixelAccess: true,
     decodeWidth: CARD_SHEET_WIDTH,
   })
   const broken = !isWebm && character.hasBody && error !== null
   const round = !character.hasBody || broken
-  // 有形象时用图里真实取到的主题色；没身体 / 坏图 / 采样未完成时退回稳定色相占位
-  const tintSource = isWebm ? (nearView ? webmCoverUrl : null) : (character.hasBody && !broken ? sheetUrl : null)
-  const tint = useCharacterTint(tintSource, isWebm)
-  const tintVars = tint === null ? null : characterThemeVars(tint)
-  const hue = tintVars
-    ? Number(tintVars["--chat-h"])
-    : characterHue(character.id, character.name)
-  const chroma = tintVars ? tintVars["--chat-c"] : "0.11"
 
   return (
     <ContextMenu>
       <ContextMenuTrigger
         className={cn(
-          "character-card group flex flex-col overflow-hidden rounded-2xl border transition-all",
+          "group flex flex-col overflow-hidden rounded-2xl border bg-card transition-all",
           active
             ? "border-primary/40 shadow-sm ring-1 ring-primary/20"
             : "border-border hover:border-foreground/15 hover:shadow-sm",
         )}
-        style={
-          {
-            "--character-h": String(hue),
-            "--character-c": chroma,
-          } as React.CSSProperties
-        }
       >
-        {/* 舞台：宠物站在角色色的浅晕里；底边对齐，同真机宠物窗口的取景一致。
+        {/* 舞台：与角色详情页宠物栏同一套中性点阵底板；底边对齐，同真机宠物窗口的取景一致。
             舞台直抵卡片上沿（卡片 overflow-hidden 负责切圆角），
             否则底色与边框之间会夹一条卡片底色，看着像标签而不是背景 */}
         <div
           ref={stageRef}
-          className="relative flex h-36 items-end justify-center overflow-hidden"
+          className="relative flex h-36 items-end justify-center overflow-hidden bg-muted/25"
           style={{
-            backgroundImage: `radial-gradient(120% 90% at 50% 0%, oklch(0.68 ${chroma} ${hue} / 0.26), transparent 78%)`,
+            backgroundImage:
+              "radial-gradient(var(--border) 1px, transparent 1px)",
+            backgroundSize: "16px 16px",
           }}
         >
           {active && (
@@ -308,7 +226,6 @@ export function CharacterCard({
                 sheetUrl={sheetUrl}
                 name={character.name}
                 animate
-                pixelAccess
                 decodeWidth={CARD_SHEET_WIDTH}
                 className={round ? "mb-4 size-16" : "mb-2 h-28 w-[103px]"}
               />

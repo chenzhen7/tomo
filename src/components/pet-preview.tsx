@@ -24,8 +24,6 @@ const IDLE_ROW = PET_STATE_ROWS.indexOf("idle")
  * - 动画只在**视口内**跑（IntersectionObserver）：一屏几十张卡片没必要全部 rAF
  * - 没有身体（`sheetUrl` 为 null）或图集坏掉时画「角色名首字」，**不静默退回旧图**——
  *   两种都是可见状态。需要失败**原因**的调用方自己用 `usePetSheet`（缓存同一份，不重复加载）
- * - `pixelAccess` 必须与同一页面里其他加载这张图的调用方一致，否则缓存键不同会重复解码
- *   （角色卡片要和主题色采样共用同一份 CORS 加载，所以显式传 `true`）
  */
 export function PetPreview({
   sheetUrl,
@@ -33,7 +31,6 @@ export function PetPreview({
   state = "idle",
   animate = false,
   kind = "sheet",
-  pixelAccess = false,
   decodeWidth,
   className,
 }: {
@@ -51,11 +48,6 @@ export function PetPreview({
    */
   kind?: SheetKind
   /**
-   * 这张图的画布要不要读像素（见 `LoadPetSheetOptions.pixelAccess`）。
-   * 只画不读的调用方保持默认 false；同页有采样/命中检测时要一起传 true 才能共用一个缓存键。
-   */
-  pixelAccess?: boolean
-  /**
    * 解码宽度上限（px）：按组件实际显示尺寸截断，别为了几十上百像素的预览解整张图集。
    * 只适用于本地 `tomo-res://`（见 `LoadPetSheetOptions.decodeWidth`）。
    */
@@ -63,7 +55,6 @@ export function PetPreview({
   className?: string
 }) {
   const { sheet, error } = usePetSheet(sheetUrl, kind, {
-    pixelAccess,
     decodeWidth,
   })
   const canvasRef = React.useRef<HTMLCanvasElement>(null)
