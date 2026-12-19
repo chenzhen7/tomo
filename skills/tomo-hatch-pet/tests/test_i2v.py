@@ -466,6 +466,8 @@ class I2VProviderTests(unittest.TestCase):
         hints = i2v.STATE_MOTION_HINTS
         self.assertNotIn("jogging", hints["running"].lower())
         self.assertIn("processing a task", hints["running"])
+        self.assertIn("prop", hints["running"])
+        self.assertNotIn("props", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("Expectant waiting", hints["waiting"])
         self.assertIn("approval or input", hints["waiting"])
         self.assertIn("review", hints["review"].lower())

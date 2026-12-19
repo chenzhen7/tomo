@@ -61,7 +61,7 @@ BG_DESC: Dict[str, str] = {
 }
 
 DEFAULT_NEGATIVE_PROMPT = (
-    "background scenery, environment, props, floor, ground, horizon, shadow, gradient, "
+    "background scenery, environment, floor, ground, horizon, shadow, gradient, "
     "lighting variation, texture, particles, text, watermark, logo, extra characters, "
     "cropped, out of frame, zoom, pan, tilt, camera movement, camera shake, dolly, "
     "style change, distortion, deformed limbs"
@@ -77,9 +77,10 @@ STATE_MOTION_HINTS: Dict[str, str] = {
         "returning smoothly to the exact starting pose."
     ),
     "running": (
-        "Working loop: actively processing a task in place with focused narrowed eyes scanning left and right, "
-        "brows knitting in concentration, hands raised and tapping as if typing or working, quick purposeful "
-        "head nods, and a lively focused bounce."
+        "Working loop: actively processing a task with focused energy, holding and operating a small prop such as "
+        "a keyboard, tablet, or hand tool in front of the body, hands moving rapidly in typing, tapping, or "
+        "scribbling motions, brows knitting in concentration, eyes scanning left and right, purposeful shoulders "
+        "and head bobbing, and a quick satisfied nod before returning to the starting pose."
     ),
     "jumping": (
         "Playful jump loop: brief anticipation crouch, energetic hop upward into the air with lifted arms and "
