@@ -447,8 +447,8 @@ class I2VProviderTests(unittest.TestCase):
     def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
         action = "gently stretches arms and smiles at the viewer"
         prompt = i2v.build_state_prompt("idle", action, "green")
-        self.assertIn("chroma-key green (#00FF00)", prompt)
-        self.assertIn("flat solid", prompt)
+        self.assertTrue(prompt.startswith("Static locked-off shot on a completely uniform, flat solid chroma-key green (#00FF00)"))
+        self.assertIn("unlit, flat, motionless #00FF00 solid color", prompt)
         self.assertIn("fixed tripod", prompt)
         self.assertIn("full-body at the same size and distance", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
@@ -460,6 +460,7 @@ class I2VProviderTests(unittest.TestCase):
 
         blue_prompt = i2v.build_state_prompt("idle", action, "blue")
         self.assertIn("chroma-key blue (#0000FF)", blue_prompt)
+        self.assertIn("unlit, flat, motionless #0000FF solid color", blue_prompt)
         self.assertNotIn("green", blue_prompt)
         self.assertLessEqual(len(prompt), i2v_providers.get_provider("veo").max_prompt_chars)
 
@@ -475,6 +476,10 @@ class I2VProviderTests(unittest.TestCase):
         self.assertIn("zoom in", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra hands", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra fingers", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("cast shadow", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("color shift", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("background flicker", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("vignette", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra limbs", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("grabbing hand", i2v.DEFAULT_NEGATIVE_PROMPT)
 

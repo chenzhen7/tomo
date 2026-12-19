@@ -61,16 +61,22 @@ BG_RGB: Dict[str, Tuple[int, int, int]] = {
     "blue": (0, 0, 255),
 }
 
+BG_HEX: Dict[str, str] = {
+    "green": "#00FF00",
+    "blue": "#0000FF",
+}
+
 BG_DESC: Dict[str, str] = {
     "green": "chroma-key green (#00FF00)",
     "blue": "chroma-key blue (#0000FF)",
 }
 
 DEFAULT_NEGATIVE_PROMPT = (
-    "background scenery, environment, floor, ground, horizon, shadow, gradient, "
-    "lighting variation, texture, particles, text, watermark, logo, extra characters, "
-    "cropped, out of frame, zoom, pan, tilt, camera movement, camera shake, dolly, "
-    "close-up, zoom in, style change, distortion, deformed limbs, extra hands, extra fingers, extra limbs, grabbing hand"
+    "background scenery, environment, floor, ground, horizon, shadow, cast shadow, gradient, "
+    "color shift, background flicker, vignette, lighting variation, texture, particles, "
+    "text, watermark, logo, extra characters, cropped, out of frame, zoom, pan, tilt, "
+    "camera movement, camera shake, dolly, close-up, zoom in, style change, distortion, "
+    "deformed limbs, extra hands, extra fingers, extra limbs, grabbing hand"
 )
 
 # idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png
@@ -112,17 +118,18 @@ def build_state_prompt(
     if cleaned[-1] not in ".!?。！？":
         cleaned += "."
     bg_text = BG_DESC[bg]
+    bg_hex = BG_HEX[bg]
     frame_rule = (
-        "Start and end in the exact pose and framing of the input image, with the action happening in between."
+        "Start and end in the exact pose and framing of the input image."
         if anchored
         else "Start in the exact pose and framing of the input image."
     )
     parts = [
-        f"Animate the exact character from the input image with one desktop-pet action: {cleaned}",
-        f"Keep the entire background the same flat solid {bg_text} color as the input image, filling the whole frame edge to edge, evenly lit and smooth in every frame.",
-        "Keep the character full-body at the same size and distance from the camera, centered with generous clean margins and the solid background visible on every side in every frame, maintaining the same proportions, outfit, and art style from the first frame to the last frame.",
-        "Keep the camera locked on a fixed tripod, with constant framing, angle, and subject scale from the first frame to the last frame.",
-        frame_rule,
+        f"Static locked-off shot on a completely uniform, flat solid {bg_text} digital background.",
+        f"Animate only the exact character from the input image in place: {cleaned}",
+        f"Keep the character full-body at the same size and distance, centered with clean {bg_hex} margins on every side, keeping the same proportions, outfit, and art style.",
+        f"Keep the camera locked on a fixed tripod with constant framing and angle. {frame_rule}",
+        f"Every pixel of the background remains the exact same unlit, flat, motionless {bg_hex} solid color as the input image from the first frame to the last frame.",
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())
