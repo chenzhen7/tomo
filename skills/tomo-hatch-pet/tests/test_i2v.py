@@ -450,6 +450,7 @@ class I2VProviderTests(unittest.TestCase):
         self.assertIn("chroma-key green (#00FF00)", prompt)
         self.assertIn("flat solid", prompt)
         self.assertIn("fixed tripod", prompt)
+        self.assertIn("full-body at the same size and distance", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
         self.assertIn("Start and end in the exact pose", prompt)
         self.assertIn(action, prompt)
@@ -470,6 +471,8 @@ class I2VProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             i2v.build_state_prompt("idle", "   ", "green")
         self.assertNotIn("props", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("close-up", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("zoom in", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra hands", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra fingers", i2v.DEFAULT_NEGATIVE_PROMPT)
         self.assertIn("extra limbs", i2v.DEFAULT_NEGATIVE_PROMPT)
