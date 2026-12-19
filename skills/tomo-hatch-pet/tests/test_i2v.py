@@ -470,6 +470,10 @@ class I2VProviderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             i2v.build_state_prompt("idle", "   ", "green")
         self.assertNotIn("props", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("extra hands", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("extra fingers", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("extra limbs", i2v.DEFAULT_NEGATIVE_PROMPT)
+        self.assertIn("grabbing hand", i2v.DEFAULT_NEGATIVE_PROMPT)
 
     def test_state_family_and_base_frame_resolution(self) -> None:
         self.assertEqual(i2v.state_family("idle-2"), "idle")

@@ -70,7 +70,7 @@ DEFAULT_NEGATIVE_PROMPT = (
     "background scenery, environment, floor, ground, horizon, shadow, gradient, "
     "lighting variation, texture, particles, text, watermark, logo, extra characters, "
     "cropped, out of frame, zoom, pan, tilt, camera movement, camera shake, dolly, "
-    "style change, distortion, deformed limbs"
+    "style change, distortion, deformed limbs, extra hands, extra fingers, extra limbs, grabbing hand"
 )
 
 # idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png

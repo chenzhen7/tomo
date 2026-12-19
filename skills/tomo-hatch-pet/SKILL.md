@@ -26,7 +26,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 - 容器要求：`DocType=webm`、`CodecID=V_VP9`、`AlphaMode=1`（`yuva420p` 透明通道）、时长 `300ms–15000ms`、单文件 `<= 10MB`、`cover <= 5MB`，且全包 `.webm` 与 `cover` 宽高比误差 `<= 1%`。
 - 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
 - **推荐动作时长（仅作节奏参考，不作硬性约束）**：
-  - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（基准帧即悬空姿势，全程悬空晃动）、`review` **4–5s**；
+  - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（基准帧即悬空姿势，全程悬空摇摆弹动且无缝循环）、`review` **4–5s**；
   - **瞬时反应态**：`poke` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
   - **额外互动 `extra-*`**：**3–6s**（低频触发且可被打断，可按表现需要适当放宽）；若所选模型最短档位为 `4s`（如 MiniMax / Veo），瞬时态直接按 `4s` 自然生成即可。
 
@@ -78,6 +78,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 先和用户确认本次要做的每个状态的设计，再生成图片：
 - **动作提示词**：每个状态一段动作描述（`idle` 也需设计），写入 `<work>/prompts.json`（键为状态名，值为动作描述）。
 - **基准帧姿势词**：需要独立基准帧的状态各写一段姿势描述（姿势与道具由 AI 自由设计，不限制道具），写入 `<work>/base-prompts/<state>.md`。
+- **`dragging` 设计要点**：基准帧与动作都要表现角色被无形力量拎在空中拖动——表情兴奋（睁大眼、闪亮、开心大笑，耳朵/附属物向前竖起），现有四肢像飞机翅膀一样张开，尾巴像旗帜向后飘，身体轻微摇摆弹动像坐过山车，动作无缝循环。正面提示词只写角色现有肢体，不写抓取的手、手指或额外肢体；负向词用 `extra hands, extra fingers, extra limbs, grabbing hand` 约束额外肢体。
 
 基准帧归属：
 - `idle`、`poke`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
