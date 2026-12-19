@@ -89,24 +89,23 @@ class I2VProviderTests(unittest.TestCase):
             # 人物主体的上下外侧纯幕布边距不小于居中区域外框
             self.assertEqual(im.getpixel((360, 100)), (0, 0, 255))
 
-    def test_minimax_lifecycle_with_last_frame_and_file_retrieve(self) -> None:
+    def test_minimax_h3_v2_default_with_last_frame(self) -> None:
         calls = []
 
         def fake_urlopen(req, timeout=0):
             calls.append((req.get_method(), req.full_url, dict(req.header_items()), req.data))
-            if req.full_url.endswith("/v1/video_generation"):
+            if req.full_url.endswith("/v2/video_generation"):
                 body = json.loads(req.data.decode("utf-8"))
-                self.assertEqual(body["model"], "MiniMax-Hailuo-2.3")
-                self.assertTrue(body["first_frame_image"].startswith("data:image/png;base64,"))
-                self.assertTrue(body["last_frame_image"].startswith("data:image/png;base64,"))
-                return _FakeHttpResponse(json.dumps({"task_id": "mm-123", "base_resp": {"status_code": 0}}).encode())
-            if "/v1/query/video_generation" in req.full_url:
+                self.assertEqual(body["model"], "MiniMax-H3")
+                self.assertEqual(body["generate_audio"], False)
+                self.assertEqual(body["ratio"], "adaptive")
+                roles = [item.get("role") for item in body["content"] if item.get("type") == "image_url"]
+                self.assertEqual(roles, ["first_frame", "last_frame"])
+                self.assertTrue(body["content"][1]["image_url"]["url"].startswith("data:image/png;base64,"))
+                return _FakeHttpResponse(json.dumps({"task_id": "mm-123"}).encode())
+            if req.full_url.endswith("/v2/query/video_generation/mm-123"):
                 return _FakeHttpResponse(
-                    json.dumps({"task_id": "mm-123", "status": "Success", "file_id": "file-9", "base_resp": {"status_code": 0}}).encode()
-                )
-            if "/v1/files/retrieve" in req.full_url:
-                return _FakeHttpResponse(
-                    json.dumps({"file": {"download_url": "https://cdn.example/mm.mp4"}, "base_resp": {"status_code": 0}}).encode()
+                    json.dumps({"task": {"id": "mm-123", "status": "succeeded", "content": {"url": "https://cdn.example/mm.mp4"}}}).encode()
                 )
             if req.full_url == "https://cdn.example/mm.mp4":
                 return _FakeHttpResponse(b"FAKE_MP4_BYTES")
@@ -115,23 +114,59 @@ class I2VProviderTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MINIMAX_API_KEY": "mm-key"}, clear=False):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 provider = i2v_providers.get_provider("minimax")
+                self.assertTrue(provider.supports_last_frame_for(None))
                 out = self.tmp / "out.mp4"
                 res = provider.generate(
                     i2v_providers.I2VRequest(prompt="idle", image_path=self.img_path, last_frame_path=self.img_path),
                     out,
                     poll_interval=0.0,
                 )
+        self.assertEqual(res.model, "MiniMax-H3")
         self.assertEqual(res.task_id, "mm-123")
         self.assertEqual(out.read_bytes(), b"FAKE_MP4_BYTES")
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(len(calls), 3)
 
-    def test_wan_dashscope_async_headers_and_data_uri(self) -> None:
+    def test_minimax_legacy_model_uses_v1_file_retrieve(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            if req.full_url.endswith("/v1/video_generation"):
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertEqual(body["model"], "MiniMax-Hailuo-2.3")
+                self.assertTrue(body["first_frame_image"].startswith("data:image/png;base64,"))
+                return _FakeHttpResponse(json.dumps({"task_id": "mm-1", "base_resp": {"status_code": 0}}).encode())
+            if "/v1/query/video_generation" in req.full_url:
+                return _FakeHttpResponse(
+                    json.dumps({"task_id": "mm-1", "status": "Success", "file_id": "file-9", "base_resp": {"status_code": 0}}).encode()
+                )
+            if "/v1/files/retrieve" in req.full_url:
+                return _FakeHttpResponse(
+                    json.dumps({"file": {"download_url": "https://cdn.example/mm.mp4"}, "base_resp": {"status_code": 0}}).encode()
+                )
+            if req.full_url == "https://cdn.example/mm.mp4":
+                return _FakeHttpResponse(b"LEGACY_MP4")
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        with mock.patch.dict(os.environ, {"MINIMAX_API_KEY": "mm-key"}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "legacy.mp4"
+                res = i2v_providers.get_provider("minimax").generate(
+                    i2v_providers.I2VRequest(prompt="idle", image_path=self.img_path, model="MiniMax-Hailuo-2.3"),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "mm-1")
+        self.assertEqual(out.read_bytes(), b"LEGACY_MP4")
+
+    def test_wan_wan3_media_protocol_default(self) -> None:
         def fake_urlopen(req, timeout=0):
             headers = {k.lower(): v for k, v in req.header_items()}
             if req.full_url.endswith("/video-synthesis"):
                 self.assertEqual(headers.get("x-dashscope-async"), "enable")
                 body = json.loads(req.data.decode("utf-8"))
-                self.assertTrue(body["input"]["img_url"].startswith("data:image/png;base64,"))
+                self.assertEqual(body["model"], "wan3.0-video")
+                media = body["input"]["media"]
+                self.assertEqual([item["type"] for item in media], ["first_frame", "last_frame"])
+                self.assertTrue(media[0]["url"].startswith("data:image/png;base64,"))
+                self.assertEqual(body["parameters"]["ratio"], "adaptive")
                 self.assertFalse(body["parameters"]["prompt_extend"])
                 return _FakeHttpResponse(json.dumps({"output": {"task_id": "wan-1", "task_status": "PENDING"}}).encode())
             if req.full_url.endswith("/api/v1/tasks/wan-1"):
@@ -144,30 +179,60 @@ class I2VProviderTests(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-wan"}, clear=False):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                provider = i2v_providers.get_provider("wan")
+                self.assertTrue(provider.supports_last_frame_for(None))
+                self.assertFalse(provider.supports_last_frame_for("wan2.6-i2v"))
                 out = self.tmp / "wan.mp4"
-                res = i2v_providers.get_provider("wan").generate(
-                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path),
+                res = provider.generate(
+                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path, last_frame_path=self.img_path),
                     out,
                     poll_interval=0.0,
                 )
         self.assertEqual(res.task_id, "wan-1")
         self.assertEqual(out.read_bytes(), b"WAN_MP4")
 
-    def test_kling_uses_raw_base64_and_jwt(self) -> None:
+    def test_wan_legacy_model_uses_img_url(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            if req.full_url.endswith("/video-synthesis"):
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertEqual(body["model"], "wan2.6-i2v")
+                self.assertTrue(body["input"]["img_url"].startswith("data:image/png;base64,"))
+                return _FakeHttpResponse(json.dumps({"output": {"task_id": "wan-2", "task_status": "PENDING"}}).encode())
+            if req.full_url.endswith("/api/v1/tasks/wan-2"):
+                return _FakeHttpResponse(
+                    json.dumps({"output": {"task_id": "wan-2", "task_status": "SUCCEEDED", "video_url": "https://oss.example/wan2.mp4"}}).encode()
+                )
+            if req.full_url == "https://oss.example/wan2.mp4":
+                return _FakeHttpResponse(b"WAN2_MP4")
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        with mock.patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-wan"}, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "wan2.mp4"
+                i2v_providers.get_provider("wan").generate(
+                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path, model="wan2.6-i2v"),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(out.read_bytes(), b"WAN2_MP4")
+
+    def test_kling_kling4_v2_default_with_jwt(self) -> None:
         def fake_urlopen(req, timeout=0):
             headers = {k.lower(): v for k, v in req.header_items()}
             if req.full_url == "https://cdn.example/kl.mp4":
                 self.assertNotIn("authorization", headers)
                 return _FakeHttpResponse(b"KLING_MP4")
             self.assertTrue(headers.get("authorization", "").startswith("Bearer "))
-            if req.full_url.endswith("/v1/videos/image2video"):
+            if req.full_url.endswith("/image-to-video/kling-4.0"):
                 body = json.loads(req.data.decode("utf-8"))
-                self.assertFalse(body["image"].startswith("data:"))
-                self.assertFalse(body["image_tail"].startswith("data:"))
-                return _FakeHttpResponse(json.dumps({"code": 0, "data": {"task_id": "kl-1", "task_status": "submitted"}}).encode())
-            if req.full_url.endswith("/v1/videos/image2video/kl-1"):
+                types = [item["type"] for item in body["contents"]]
+                self.assertEqual(types, ["prompt", "first_frame", "last_frame"])
+                self.assertTrue(body["contents"][1]["url"].startswith("data:image/png;base64,"))
+                self.assertEqual(body["settings"], {"resolution": "1080p", "duration": 5})
+                return _FakeHttpResponse(json.dumps({"code": 0, "data": {"id": "kl-1", "status": "submitted"}}).encode())
+            if req.full_url.endswith("/tasks?task_ids=kl-1"):
                 return _FakeHttpResponse(
-                    json.dumps({"code": 0, "data": {"task_id": "kl-1", "task_status": "succeed", "task_result": {"videos": [{"url": "https://cdn.example/kl.mp4"}]}}}).encode()
+                    json.dumps({"code": 0, "data": [{"id": "kl-1", "status": "succeeded", "outputs": [{"type": "video", "url": "https://cdn.example/kl.mp4"}]}]}).encode()
                 )
             raise AssertionError(f"unexpected URL: {req.full_url}")
 
@@ -180,8 +245,38 @@ class I2VProviderTests(unittest.TestCase):
                     out,
                     poll_interval=0.0,
                 )
+        self.assertEqual(res.model, "kling-4.0")
         self.assertEqual(res.task_id, "kl-1")
         self.assertEqual(out.read_bytes(), b"KLING_MP4")
+
+    def test_kling_legacy_model_uses_v1_and_raw_base64(self) -> None:
+        def fake_urlopen(req, timeout=0):
+            if req.full_url == "https://cdn.example/kl.mp4":
+                return _FakeHttpResponse(b"KLING_LEGACY_MP4")
+            if req.full_url.endswith("/v1/videos/image2video"):
+                body = json.loads(req.data.decode("utf-8"))
+                self.assertEqual(body["model_name"], "kling-v2-6")
+                self.assertEqual(body["mode"], "pro")
+                self.assertFalse(body["image"].startswith("data:"))
+                self.assertFalse(body["image_tail"].startswith("data:"))
+                return _FakeHttpResponse(json.dumps({"code": 0, "data": {"task_id": "kl-old", "task_status": "submitted"}}).encode())
+            if req.full_url.endswith("/v1/videos/image2video/kl-old"):
+                return _FakeHttpResponse(
+                    json.dumps({"code": 0, "data": {"task_id": "kl-old", "task_status": "succeed", "task_result": {"videos": [{"url": "https://cdn.example/kl.mp4"}]}}}).encode()
+                )
+            raise AssertionError(f"unexpected URL: {req.full_url}")
+
+        env = {"KLING_API_KEY": "direct-key"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                out = self.tmp / "kling-legacy.mp4"
+                res = i2v_providers.get_provider("kling").generate(
+                    i2v_providers.I2VRequest(prompt="wave", image_path=self.img_path, last_frame_path=self.img_path, model="kling-v2-6"),
+                    out,
+                    poll_interval=0.0,
+                )
+        self.assertEqual(res.task_id, "kl-old")
+        self.assertEqual(out.read_bytes(), b"KLING_LEGACY_MP4")
 
     def test_veo_predict_long_running_and_authenticated_download(self) -> None:
         def fake_urlopen(req, timeout=0):

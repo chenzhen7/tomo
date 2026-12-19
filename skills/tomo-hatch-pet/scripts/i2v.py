@@ -285,7 +285,7 @@ def _run_one_state(
     prompt = build_state_prompt(state, args.bg, custom_prompts=custom_prompts, extra_style=args.style_notes)
     use_last_frame = (
         not args.no_loop_frame
-        and provider.supports_last_frame
+        and provider.supports_last_frame_for(args.model)
         and state in LOOP_STATES
     )
     if args.dry_run:
@@ -463,7 +463,7 @@ def main() -> None:
     p_gen.add_argument("--base", required=True, help="静态基准立绘路径")
     p_gen.add_argument("--work", required=True, help="工作目录（保存 cover.webp / raw/*.mp4 / states/*.webm）")
     p_gen.add_argument("--provider", default=None, help="指定后端（minimax / wan / kling / veo）")
-    p_gen.add_argument("--model", default=None, help="覆盖默认模型名")
+    p_gen.add_argument("--model", default=None, help="覆盖默认模型名（不传则使用该后端当前旗舰模型）")
     p_gen.add_argument("--base-url", default=None, help="覆盖接口域名")
     p_gen.add_argument("--duration", type=int, default=None, help="请求生成的视频秒数")
     p_gen.add_argument("--resolution", default=None, help="分辨率/档位（如 768P / 720P / pro）")

@@ -34,16 +34,17 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 
 | 后端 ID | 厂商 / 模型系列 | 密钥环境变量 | Base URL 环境变量（中转/多区域） | 默认模型 | 备注 |
 |---|---|---|---|---|---|
-| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` | `MiniMax-Hailuo-2.3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；支持首尾帧闭环；海外默认可设 `https://api.minimax.io` |
-| `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `DASHSCOPE_BASE_URL` | `wan2.6-i2v` | 国内直连稳定，支持 `wan2.6-i2v-flash` / `wan2.5-i2v-preview` / `wan2.2-i2v-plus` 等；新加坡区可设 `https://dashscope-intl.aliyuncs.com` |
-| `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `KLING_BASE_URL` | `kling-v2-6` | 人物动作与角色一致性稳，支持 `image_tail` 首尾帧闭环；`--resolution` 可传 `std` / `pro` |
+| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` | `MiniMax-H3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；新协议支持首尾帧闭环、768P/2K；`--model MiniMax-Hailuo-2.3` 可切回旧模型；海外默认可设 `https://api.minimax.io` |
+| `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `DASHSCOPE_BASE_URL` | `wan3.0-video` | 新协议 `media` 支持首尾帧、480P/720P/1080P、2–30 秒；`--model` 可切 `wan2.7-i2v-2026-04-25` / `wan2.6-i2v` / `wan2.6-i2v-flash` 等；业务空间专属域名用 `DASHSCOPE_BASE_URL` 指定，新加坡区可设 `https://dashscope-intl.aliyuncs.com` |
+| `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `KLING_BASE_URL` | `kling-4.0` | 新协议支持首尾帧、720p/1080p/4k、3–30 秒；`--model` 可切 `kling-4.0-flash` / `kling-2.6` / 旧版 `kling-v2-6`；新协议 `--resolution` 取 `480p`/`720p`/`1080p`/`4k`（旧模型为 `std`/`pro`） |
 | `veo` | Google Gemini Veo | `GEMINI_API_KEY` | `GEMINI_BASE_URL` | `veo-3.1-generate-preview` | 画幅固定 `9:16` / `16:9`，脚本自动铺 9:16 纯色幕布并无损裁回 `12:13`；支持官方代理或中转 |
 
-> **统一中转环境变量**：所有后端均按 `--base-url` ＞ 厂商专属 `*_BASE_URL` ＞ 通用 `I2V_BASE_URL`（或 `TOMO_I2V_BASE_URL`）＞ 官方默认地址的顺序解析，末尾是否带 `/v1`、`/api/v1` 或 `/v1beta` 都会自动规整。
+> **默认模型可覆盖**：表内默认模型均为各后端当前旗舰，仅在不传 `--model` 时生效；用户要求换模型或省成本时直接加 `--model <模型ID>` 即可，不要改脚本。
+> **统一中转环境变量**：所有后端均按 `--base-url` ＞ 厂商专属 `*_BASE_URL` ＞ 通用 `I2V_BASE_URL`（或 `TOMO_I2V_BASE_URL`）＞ 官方默认地址的顺序解析，末尾是否带 `/v1`、`/api/v1`、`/v2` 或 `/v1beta` 都会自动规整。
 
 选定逻辑（不静默替用户决定付费后端）：
 - 仅有 1 家已配置 Key → 告知默认模型后直接使用；
-- 有多家已配置 Key → 列出可用后端与默认档位，由用户指定一家；
+- 有多家已配置 Key → 列出可用后端与默认档位，由用户指定一家（默认模型如需切换则加 `--model`）；
 - 一家都没有 → 列出 4 家的官方申请地址（由 `i2v.py check` 输出 `keyHint`）与环境变量设置命令，等待用户配置；若用户自带现成绿幕/透明视频，直接跳到步骤 5 转码压制即可。
 
 ### 2. 准备静态基准图（`canonical-base.png`）
@@ -140,6 +141,6 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 
 所有后端实现集中在 [i2v_providers.py](scripts/i2v_providers.py)。如需接入新的图生视频平台：
 1. 继承 `I2VProvider` 并用 `@register_provider` 注册；
-2. 填写类元信息（`id`、`label`、`env_keys`、`default_base`、`default_model`、`supports_last_frame` 等）；
-3. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`（如下载需二次鉴权再覆盖 `resolve_download`）。
+2. 填写类元信息（`id`、`label`、`env_keys`、`default_base`、`default_model`、`supports_last_frame` 等），`default_model` 填该平台当前旗舰模型并保证可用 `--model` 覆盖；
+3. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`（若不同模型走不同协议，再覆盖 `poll_once_for` / `supports_last_frame_for`；如下载需二次鉴权再覆盖 `resolve_download`）。
 轮询超时、网络瞬时抖动重试、代理读取与原子下载均由基类统一处理。

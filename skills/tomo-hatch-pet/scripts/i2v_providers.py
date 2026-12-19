@@ -223,6 +223,14 @@ def _join_endpoint(base_url: str, route: str, *, strip_prefix: str = "") -> str:
     return f"{cleaned}{route}"
 
 
+def _strip_api_suffix(base_url: str, suffixes: Tuple[str, ...]) -> str:
+    cleaned = base_url.rstrip("/")
+    for suffix in suffixes:
+        if cleaned.endswith(suffix):
+            return cleaned[: -len(suffix)].rstrip("/")
+    return cleaned
+
+
 def _ensure_veo_base(base_url: str) -> str:
     """若中转只填了主机根域名（无路径），自动补 `/v1beta`；已带 `/v1beta`、`/v1` 或自定义前缀则保留原样。"""
     cleaned = base_url.rstrip("/")
@@ -267,6 +275,9 @@ class I2VProvider(ABC):
     def resolve_model(self, req: I2VRequest) -> str:
         return req.model or self.default_model
 
+    def supports_last_frame_for(self, model: Optional[str] = None) -> bool:
+        return self.supports_last_frame
+
     def missing_env(self) -> List[str]:
         return [k for k in self.env_keys if not os.environ.get(k, "").strip()]
 
@@ -299,6 +310,10 @@ class I2VProvider(ABC):
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
         """查询一次任务状态，返回 `(state, video_ref, error_message)`；state ∈ {'pending','succeeded','failed'}。"""
 
+    def poll_once_for(self, task_id: str, base_url: str, model: str) -> Tuple[str, Optional[str], Optional[str]]:
+        """按提交时的模型分派到对应协议的查询实现，默认复用 `poll_once`。"""
+        return self.poll_once(task_id, base_url)
+
     def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
         """将 `poll_once` 返回的 ref 转成 `(download_url, extra_headers)`。"""
         return ref, {}
@@ -328,7 +343,7 @@ class I2VProvider(ABC):
 
         while time.monotonic() < deadline:
             try:
-                state, candidate_ref, err_msg = self.poll_once(task_id, base_url)
+                state, candidate_ref, err_msg = self.poll_once_for(task_id, base_url, model)
                 consecutive_net_err = 0
             except RuntimeError as exc:
                 # 轮询期间偶发网络抖动允许最多连续重试 3 次，HTTP 4xx/业务错直接退出
@@ -403,16 +418,20 @@ class MiniMaxI2VProvider(I2VProvider):
     env_keys = ("MINIMAX_API_KEY",)
     base_env = "MINIMAX_BASE_URL"
     default_base = "https://api.minimaxi.com"
-    default_model = "MiniMax-Hailuo-2.3"
+    default_model = "MiniMax-H3"
     default_duration = 6
     default_resolution = "768P"
     preferred_canvas_aspect = "12:13"
     supports_last_frame = True
     key_hint = "https://platform.minimaxi.com（账户管理 → 接口密钥；海外密钥设 MINIMAX_BASE_URL=https://api.minimax.io）"
-    notes = "可复用语音阶段配好的 MINIMAX_API_KEY；支持首尾帧（last_frame_image）闭环与 768P/1080P。"
+    notes = "默认使用当前旗舰 MiniMax-H3（v2 接口，768P/2K、4–15 秒，支持首尾帧闭环）；可用 --model 切到 MiniMax-Hailuo-2.3 等旧模型（走 v1 接口）。"
 
     def _headers(self) -> Dict[str, str]:
         return {"Authorization": f"Bearer {os.environ['MINIMAX_API_KEY'].strip()}"}
+
+    @staticmethod
+    def _uses_v2(model: str) -> bool:
+        return model.strip().lower().startswith("minimax-h3")
 
     @staticmethod
     def _check_base_resp(data: Dict[str, Any], ctx: str) -> None:
@@ -422,10 +441,34 @@ class MiniMaxI2VProvider(I2VProvider):
             if code not in (None, 0):
                 raise RuntimeError(f"[minimax] {ctx}失败（{code}）：{resp.get('status_msg') or _brief(data)}")
 
-    def submit(self, req: I2VRequest, base_url: str) -> str:
+    def _submit_v2(self, req: I2VRequest, base_url: str, model: str) -> str:
+        _, _, data_uri = encode_image_base64(req.image_path)
+        content: List[Dict[str, Any]] = [
+            {"type": "text", "text": req.prompt},
+            {"type": "image_url", "image_url": {"url": data_uri}, "role": "first_frame"},
+        ]
+        if req.last_frame_path:
+            _, _, last_uri = encode_image_base64(req.last_frame_path)
+            content.append({"type": "image_url", "image_url": {"url": last_uri}, "role": "last_frame"})
+        body: Dict[str, Any] = {
+            "model": model,
+            "content": content,
+            "resolution": req.resolution or self.default_resolution,
+            "duration": int(req.duration or self.default_duration),
+            "ratio": "adaptive",
+            "generate_audio": False,
+        }
+        url = f"{_strip_api_suffix(base_url, ('/v1', '/v2'))}/v2/video_generation"
+        data = http_json("POST", url, headers=self._headers(), payload=body)
+        task_id = data.get("task_id")
+        if not task_id:
+            raise RuntimeError(f"[minimax] 未返回 task_id：{_brief(data)}")
+        return str(task_id)
+
+    def _submit_v1(self, req: I2VRequest, base_url: str, model: str) -> str:
         _, _, data_uri = encode_image_base64(req.image_path)
         body: Dict[str, Any] = {
-            "model": self.resolve_model(req),
+            "model": model,
             "prompt": req.prompt,
             "first_frame_image": data_uri,
             "duration": int(req.duration or self.default_duration),
@@ -447,6 +490,12 @@ class MiniMaxI2VProvider(I2VProvider):
             raise RuntimeError(f"[minimax] 未返回 task_id：{_brief(data)}")
         return str(task_id)
 
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        model = self.resolve_model(req)
+        if self._uses_v2(model):
+            return self._submit_v2(req, base_url, model)
+        return self._submit_v1(req, base_url, model)
+
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
         url = _join_endpoint(base_url, f"/v1/query/video_generation?task_id={_quote(task_id)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
@@ -460,7 +509,26 @@ class MiniMaxI2VProvider(I2VProvider):
             return "failed", None, str(msg)
         return "pending", None, None
 
+    def poll_once_for(self, task_id: str, base_url: str, model: str) -> Tuple[str, Optional[str], Optional[str]]:
+        if not self._uses_v2(model):
+            return self.poll_once(task_id, base_url)
+        url = f"{_strip_api_suffix(base_url, ('/v1', '/v2'))}/v2/query/video_generation/{_quote(task_id)}"
+        data = http_json("GET", url, headers=self._headers())
+        task = data.get("task") if isinstance(data.get("task"), dict) else data
+        status = str(task.get("status") or "").lower()
+        if status == "succeeded":
+            content = task.get("content") if isinstance(task.get("content"), dict) else {}
+            video_url = content.get("url")
+            return "succeeded", str(video_url) if video_url else None, None
+        if status in ("failed", "cancelled"):
+            err = task.get("error") if isinstance(task.get("error"), dict) else {}
+            msg = err.get("message") or err.get("code") or task.get("message") or _brief(data)
+            return "failed", None, str(msg)
+        return "pending", None, None
+
     def resolve_download(self, ref: str, base_url: str) -> Tuple[str, Dict[str, str]]:
+        if ref.startswith(("http://", "https://")):
+            return ref, {}
         url = _join_endpoint(base_url, f"/v1/files/retrieve?file_id={_quote(ref)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
         self._check_base_resp(data, "取回视频文件")
@@ -481,13 +549,13 @@ class WanI2VProvider(I2VProvider):
     env_keys = ("DASHSCOPE_API_KEY",)
     base_env = "DASHSCOPE_BASE_URL"
     default_base = "https://dashscope.aliyuncs.com"
-    default_model = "wan2.6-i2v"
+    default_model = "wan3.0-video"
     default_duration = 5
     default_resolution = "720P"
     preferred_canvas_aspect = "12:13"
-    supports_last_frame = False
+    supports_last_frame = True
     key_hint = "https://bailian.console.aliyun.com（API-KEY 管理）"
-    notes = "国内直连稳定，支持 wan2.6-i2v / wan2.6-i2v-flash / wan2.5-i2v-preview / wan2.2-i2v-plus 等模型；首尾帧模型（kf2v）同样兼容。"
+    notes = "默认使用当前旗舰 wan3.0-video（新协议 media：480P/720P/1080P、2–30 秒、支持首尾帧）；可用 --model 切到 wan2.7-i2v-2026-04-25、wan2.6-i2v、wan2.6-i2v-flash 等；业务空间专属域名用 DASHSCOPE_BASE_URL 指定。"
 
     def _headers(self, *, async_submit: bool = False) -> Dict[str, str]:
         h = {"Authorization": f"Bearer {os.environ['DASHSCOPE_API_KEY'].strip()}"}
@@ -495,28 +563,55 @@ class WanI2VProvider(I2VProvider):
             h["X-DashScope-Async"] = "enable"
         return h
 
-    def submit(self, req: I2VRequest, base_url: str) -> str:
-        model = self.resolve_model(req)
+    @staticmethod
+    def _uses_media_protocol(model: str) -> bool:
+        m = model.strip().lower()
+        return m.startswith("wan3.") or m.startswith("wan2.7")
+
+    def supports_last_frame_for(self, model: Optional[str] = None) -> bool:
+        resolved = (model or self.default_model).strip()
+        if self._uses_media_protocol(resolved):
+            return True
+        return "kf2v" in resolved.lower()
+
+    def _build_media_input(self, req: I2VRequest) -> Dict[str, Any]:
+        _, _, data_uri = encode_image_base64(req.image_path)
+        media: List[Dict[str, Any]] = [{"type": "first_frame", "url": data_uri}]
+        if req.last_frame_path:
+            _, _, last_uri = encode_image_base64(req.last_frame_path)
+            media.append({"type": "last_frame", "url": last_uri})
+        return {"prompt": req.prompt, "media": media}
+
+    def _build_legacy_input(self, req: I2VRequest, model: str) -> Dict[str, Any]:
         _, _, data_uri = encode_image_base64(req.image_path)
         input_obj: Dict[str, Any] = {"prompt": req.prompt}
         if req.negative_prompt:
             input_obj["negative_prompt"] = req.negative_prompt
-
         if "kf2v" in model.lower() and req.last_frame_path:
             _, _, last_uri = encode_image_base64(req.last_frame_path)
             input_obj["first_frame_url"] = data_uri
             input_obj["last_frame_url"] = last_uri
         else:
             input_obj["img_url"] = data_uri
+        return input_obj
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        model = self.resolve_model(req)
+        parameters: Dict[str, Any] = {
+            "resolution": req.resolution or self.default_resolution,
+            "duration": int(req.duration or self.default_duration),
+            "prompt_extend": bool(req.extra.get("prompt_extend", False)),
+        }
+        if self._uses_media_protocol(model):
+            input_obj = self._build_media_input(req)
+            parameters["ratio"] = req.aspect_ratio or "adaptive"
+        else:
+            input_obj = self._build_legacy_input(req, model)
 
         body: Dict[str, Any] = {
             "model": model,
             "input": input_obj,
-            "parameters": {
-                "resolution": req.resolution or self.default_resolution,
-                "duration": int(req.duration or self.default_duration),
-                "prompt_extend": bool(req.extra.get("prompt_extend", False)),
-            },
+            "parameters": parameters,
         }
         data = http_json(
             "POST",
@@ -554,13 +649,13 @@ class KlingI2VProvider(I2VProvider):
     env_keys = ("KLING_ACCESS_KEY", "KLING_SECRET_KEY")
     base_env = "KLING_BASE_URL"
     default_base = "https://api-beijing.klingai.com"
-    default_model = "kling-v2-6"
+    default_model = "kling-4.0"
     default_duration = 5
-    default_resolution = "pro"  # 可灵 image2video 的画质档位为 mode: std | pro
+    default_resolution = "1080p"
     preferred_canvas_aspect = "12:13"
     supports_last_frame = True
     key_hint = "https://app.klingai.com/cn/dev（开发者控制台 → API 密钥，填 KLING_ACCESS_KEY 与 KLING_SECRET_KEY；若用单 Token 网关也可设 KLING_API_KEY）"
-    notes = "人物动作稳定、支持 image_tail 首尾帧闭环；--resolution 对应 mode（std / pro）。"
+    notes = "默认使用当前旗舰 kling-4.0（新协议，720p/1080p/4k、3–30 秒、支持首尾帧）；可用 --model 切到 kling-4.0-flash（仅首帧、720p）、kling-2.6 或旧版 kling-v2-6；新协议 --resolution 取 480p/720p/1080p/4k，旧协议为 std/pro。"
 
     def missing_env(self) -> List[str]:
         if os.environ.get("KLING_API_KEY", "").strip():
@@ -575,15 +670,77 @@ class KlingI2VProvider(I2VProvider):
         )
         return {"Authorization": f"Bearer {token}"}
 
-    def submit(self, req: I2VRequest, base_url: str) -> str:
-        # 可灵官方规范：image / image_tail 只传裸 base64，不带 data:image/...;base64, 前缀
+    @staticmethod
+    def _uses_legacy_api(model: str) -> bool:
+        m = model.strip().lower()
+        if m.startswith(("kling-4", "kling-3", "kling-2.6", "kling-v3", "kling-video-o1")):
+            return False
+        return True
+
+    def _normalize_v2_resolution(self, resolution: Optional[str], model: str) -> str:
+        raw = (resolution or "").strip().lower()
+        raw = {"std": "720p", "pro": "1080p"}.get(raw, raw)
+        if not raw:
+            return "720p" if "flash" in model.lower() else self.default_resolution
+        if raw in ("480p", "720p", "1080p", "4k"):
+            return raw
+        raise ValueError(
+            f"[kling] 新协议模型 {model} 的 --resolution 仅支持 480p / 720p / 1080p / 4k（收到：{resolution}）"
+        )
+
+    def _submit_v2(self, req: I2VRequest, base_url: str, model: str) -> str:
+        _, _, first_uri = encode_image_base64(req.image_path)
+        prompt_text = req.prompt
+        if req.negative_prompt:
+            prompt_text = f"{prompt_text} Avoid: {req.negative_prompt}."
+        contents: List[Dict[str, Any]] = [
+            {"type": "prompt", "text": prompt_text},
+            {"type": "first_frame", "url": first_uri},
+        ]
+        if req.last_frame_path:
+            _, _, last_uri = encode_image_base64(req.last_frame_path)
+            contents.append({"type": "last_frame", "url": last_uri})
+
+        body: Dict[str, Any] = {
+            "contents": contents,
+            "settings": {
+                "resolution": self._normalize_v2_resolution(req.resolution, model),
+                "duration": int(req.duration or self.default_duration),
+            },
+        }
+        base = _strip_api_suffix(base_url, ("/v1",))
+        data = http_json(
+            "POST",
+            f"{base}/image-to-video/{_quote(model)}",
+            headers=self._headers(),
+            payload=body,
+        )
+        if data.get("code") not in (None, 0):
+            raise RuntimeError(f"[kling] 提交任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
+        task_id = (data.get("data") or {}).get("id")
+        if not task_id:
+            raise RuntimeError(f"[kling] 未返回 data.id：{_brief(data)}")
+        return str(task_id)
+
+    @staticmethod
+    def _normalize_legacy_resolution(resolution: Optional[str]) -> str:
+        raw = (resolution or "").strip().lower()
+        if not raw:
+            return "pro"
+        mapping = {"pro": "pro", "1080p": "pro", "4k": "pro", "std": "std", "720p": "std", "480p": "std"}
+        if raw in mapping:
+            return mapping[raw]
+        raise ValueError(f"[kling] 旧协议模型的 --resolution 仅支持 std / pro（收到：{resolution}）")
+
+    def _submit_legacy(self, req: I2VRequest, base_url: str, model: str) -> str:
+        # 可灵旧协议规范：image / image_tail 只传裸 base64，不带 data:image/...;base64, 前缀
         raw_b64, _, _ = encode_image_base64(req.image_path)
         body: Dict[str, Any] = {
-            "model_name": self.resolve_model(req),
+            "model_name": model,
             "image": raw_b64,
             "prompt": req.prompt,
             "duration": str(int(req.duration or self.default_duration)),
-            "mode": req.resolution or self.default_resolution,
+            "mode": self._normalize_legacy_resolution(req.resolution),
         }
         if req.negative_prompt:
             body["negative_prompt"] = req.negative_prompt
@@ -604,6 +761,12 @@ class KlingI2VProvider(I2VProvider):
             raise RuntimeError(f"[kling] 未返回 data.task_id：{_brief(data)}")
         return str(task_id)
 
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        model = self.resolve_model(req)
+        if self._uses_legacy_api(model):
+            return self._submit_legacy(req, base_url, model)
+        return self._submit_v2(req, base_url, model)
+
     def poll_once(self, task_id: str, base_url: str) -> Tuple[str, Optional[str], Optional[str]]:
         url = _join_endpoint(base_url, f"/v1/videos/image2video/{_quote(task_id)}", strip_prefix="/v1")
         data = http_json("GET", url, headers=self._headers())
@@ -619,6 +782,37 @@ class KlingI2VProvider(I2VProvider):
         if status == "failed":
             msg = inner.get("task_status_msg") or data.get("message") or _brief(data)
             return "failed", None, str(msg)
+        return "pending", None, None
+
+    def poll_once_for(self, task_id: str, base_url: str, model: str) -> Tuple[str, Optional[str], Optional[str]]:
+        if self._uses_legacy_api(model):
+            return self.poll_once(task_id, base_url)
+        base = _strip_api_suffix(base_url, ("/v1",))
+        url = f"{base}/tasks?task_ids={_quote(task_id)}"
+        data = http_json("GET", url, headers=self._headers())
+        if data.get("code") not in (None, 0):
+            raise RuntimeError(f"[kling] 查询任务失败（{data.get('code')}）：{data.get('message') or _brief(data)}")
+        items = data.get("data") if isinstance(data.get("data"), list) else []
+        task = next(
+            (item for item in items if isinstance(item, dict) and str(item.get("id") or item.get("task_id") or "") == task_id),
+            None,
+        )
+        if task is None:
+            raise RuntimeError(f"[kling] 查询任务 {task_id} 未返回对应数据：{_brief(data)}")
+        status = str(task.get("status") or "").lower()
+        if status == "succeeded":
+            outputs = task.get("outputs") if isinstance(task.get("outputs"), list) else []
+            video_url = next(
+                (
+                    item.get("url")
+                    for item in outputs
+                    if isinstance(item, dict) and item.get("type") == "video" and item.get("url")
+                ),
+                None,
+            )
+            return "succeeded", str(video_url) if video_url else None, None
+        if status == "failed":
+            return "failed", None, str(task.get("message") or _brief(data))
         return "pending", None, None
 
 
