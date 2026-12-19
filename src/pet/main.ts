@@ -11,7 +11,7 @@ import "lxgw-wenkai-screen-webfont/lxgwwenkaiscreenr.css"
 
 import { loadPetSheet } from "@/lib/pet-sheet"
 import { drawBubbleShape } from "@/pet/bubble"
-import { outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
+import { clearLowAlpha, isPetAlpha, outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
 import { bubbleDurationMs } from "@/shared/bubble-duration"
 import { createPetToolbar } from "@/pet/toolbar"
 import {
@@ -646,11 +646,18 @@ function drawCompositeWithOutline(inset: number) {
   ctx.drawImage(artCanvas, 0, 0)
 }
 
+function stripLowAlpha(target: CanvasRenderingContext2D) {
+  const image = target.getImageData(0, 0, target.canvas.width, target.canvas.height)
+  clearLowAlpha(image.data)
+  target.putImageData(image, 0, 0)
+}
+
 function paintWebmFrame(video: HTMLVideoElement) {
   if (video.readyState < 2) return
   syncBackingStore()
   const inset = outlineInset()
   drawContainVideo(artCtx, video, inset)
+  stripLowAlpha(artCtx)
   drawCompositeWithOutline(inset)
   drawContainVideo(hitCtx, video, inset)
   webmHitData = null
@@ -815,7 +822,7 @@ const toolbar = createPetToolbar({
     setInteractive(
       lastMouse !== null &&
         (toolbar.hitTest(lastMouse.x, lastMouse.y) ||
-          alphaAt(lastMouse.x, lastMouse.y) > 0)
+          isPetAlpha(alphaAt(lastMouse.x, lastMouse.y)))
     )
   },
   onError: (message) => {
@@ -892,7 +899,7 @@ window.addEventListener("mousemove", (e) => {
           lastMouse!.y <= r.bottom
         )
       })()
-    const overPet = alphaAt(lastMouse.x, lastMouse.y) > 0
+    const overPet = isPetAlpha(alphaAt(lastMouse.x, lastMouse.y))
     toolbar.updatePointer(overPet, lastMouse.x, lastMouse.y)
     setInteractive(
       overPanel || overPet || toolbar.hitTest(lastMouse.x, lastMouse.y)

@@ -46,7 +46,7 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 
 ### 3. 基准帧归属与收尾
 
-- `idle`、`poke`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
+- `idle`、`poke`、`success`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
 - 其余状态（`running`、`waiting`、`dragging`、`review`、`extra-*`）及其每个 `-N` 变体各自使用 `<work>/bases/<state>.png`。
 
 以 `canonical-base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行 `<py> <skill>/scripts/i2v.py sheet --work <work>` 输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字），把单张基准图和总览图展示给用户确认。
@@ -58,6 +58,7 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 - `idle`：`Calm resting idle loop: stays in place with gentle breathing, slow natural blinks, tiny head bob and subtle <hair/clothing> sway, relaxed neutral expression, returning smoothly to the exact starting pose.`
 - `running`：`Working loop: actively handles a task with focused energy, holding and operating a small <work prop> in front of the body, hands moving quickly in <typing/tapping/tool> motions, brows knitted in concentration, eyes scanning, purposeful shoulder and head bobbing, finishing with a quick satisfied nod before returning to the starting pose.`
 - `poke`：`Playful poke reaction: reacts to a light poke with a small startled bounce, eyes widening, then breaks into a bright happy smile or laugh, <ears/accessories> perking up, and settles back into the starting pose.`
+- `success`：`Triumphant success celebration: bright beaming smile and sparkling eyes, lifts both hands in a joyful cheer and does a quick happy hop, <ears/accessories> bouncing with delight, a cheerful little laugh, then settles softly back into the starting pose.`
 - `waving`：`Friendly greeting: bright warm smile, raises one hand beside the head and waves it side to side two or three times with a cheerful little bounce, then returns to the starting pose.`
 - `waiting`：`Expectant waiting loop: stays upright in place with bright hopeful eyes, <in-place motions such as head tilt, gentle breathing, blink, small weight shift>, clearly waiting for the user's reply, returning smoothly to the exact starting pose.`
 - `failed`：`Deflated failure: in place, shoulders slump, head drops forward, arms hang limp and the torso hunches lower, with sad downcast eyes, a small defeated head shake and a slow heavy sigh, settling into the slumped final pose.`

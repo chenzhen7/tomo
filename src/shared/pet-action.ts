@@ -35,7 +35,7 @@ export const PET_STATE_KIND = {
   "running-right": "drag",
 } as const satisfies Record<PetState, PetStateKind>
 
-/** WebM 8 个状态在状态机里的角色（`dragging` 取代 `running-left`/`running-right`） */
+/** WebM 9 个状态在状态机里的角色（`dragging` 取代 `running-left`/`running-right`） */
 export const WEBM_STATE_KIND = {
   idle: "base",
   running: "base",
@@ -43,6 +43,7 @@ export const WEBM_STATE_KIND = {
   review: "base",
   waving: "transient",
   poke: "transient",
+  success: "transient",
   failed: "transient",
   dragging: "drag",
 } as const satisfies Record<WebmState, PetStateKind>
@@ -260,4 +261,20 @@ export const INTERACTION_DRIVERS: Record<PetState, readonly string[]> = {
   failed: [],
   "running-left": ["拖拽宠物（向左）"],
   "running-right": ["拖拽宠物（向右）"],
+}
+
+/**
+ * WebM 各状态的事件之外来源。WebM 把语义态 `jumping` 按成因拆成了 `success`（事件源）
+ * 与 `poke`（点击/空闲源），不能继续靠语义态反查——否则「戳一戳」会被误报为由任务完成触发。
+ */
+export const WEBM_INTERACTION_DRIVERS: Record<WebmState, readonly string[]> = {
+  idle: [],
+  running: [],
+  waiting: [],
+  review: [],
+  waving: ["点击宠物", "空闲小动作"],
+  poke: ["点击宠物", "空闲小动作"],
+  success: [],
+  failed: [],
+  dragging: ["拖拽宠物"],
 }

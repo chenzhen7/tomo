@@ -16,6 +16,27 @@ export function petOutlineColor(style: PetOutlineStyle): string | null {
 export const PET_OUTLINE_WIDTH_CSS = 1
 
 /**
+ * 视为透明底噪的 alpha 上限。VP9 透明编码会把 0 抬成 1~3：白色描边按 alpha>0 取剪影，
+ * 会把整块画布叠出透明膜；命中检测也会把空白区当成本体。
+ */
+export const PET_ALPHA_MIN = 8
+
+export function isPetAlpha(alpha: number): boolean {
+  return alpha > PET_ALPHA_MIN
+}
+
+/** 把 alpha ≤ PET_ALPHA_MIN 的像素清成全透明（就地处理 RGBA 像素缓冲） */
+export function clearLowAlpha(data: Uint8ClampedArray): void {
+  for (let i = 0; i < data.length; i += 4) {
+    if ((data[i + 3] ?? 0) > PET_ALPHA_MIN) continue
+    data[i] = 0
+    data[i + 1] = 0
+    data[i + 2] = 0
+    data[i + 3] = 0
+  }
+}
+
+/**
  * 设备像素下的描边宽度。**也是主画布四周要给描边留出的内缩量**——
  * 描边画在精灵轮廓外侧，不留白就会在帧边缘被画布裁掉。
  */

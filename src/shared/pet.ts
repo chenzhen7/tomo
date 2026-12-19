@@ -48,11 +48,12 @@ export const WEBM_COVER_NAMES = ["cover.webp", "cover.png"] as const
 export const WEBM_MAX_VARIANTS_PER_STATE = 8
 export const WEBM_MAX_EXTRAS = 16
 
-/** `6 + 1` 必选状态：6 个事件核心态 + 1 个统一拖拽态（`poke` 对应 PetDex 的 `jumping` 瞬时态） */
+/** `7 + 1` 必选状态：7 个核心态 + 1 个统一拖拽态（`success` 承接事件正向反馈，`poke` 承接点击/空闲互动） */
 export const WEBM_CORE_STATES = [
   "idle",
   "running",
   "poke",
+  "success",
   "waving",
   "waiting",
   "failed",
@@ -68,6 +69,7 @@ export const WEBM_STATE_LABEL: Record<WebmState, string> = {
   idle: "待机",
   running: "工作中",
   poke: "戳一戳",
+  success: "成功",
   waving: "打招呼",
   waiting: "等待",
   failed: "失败",
@@ -75,17 +77,23 @@ export const WEBM_STATE_LABEL: Record<WebmState, string> = {
   review: "检查中",
 }
 
-/** 语义态（PetState）→ WebM 包内状态键：`jumping` 对应 `poke`，方向态对应 `dragging` */
-export function webmStateKeyFor(target: PetState | WebmState): WebmState {
-  if (target === "jumping") return "poke"
+/** WebM 瞬时态成因：事件源与点击/空闲源在 `jumping` 上分叉，落到不同动作键 */
+export type WebmStateOrigin = "event" | "interaction" | "idle"
+
+/** 语义态（PetState）→ WebM 包内状态键：事件源 `jumping` → `success`，点击/空闲源 `jumping` → `poke`，方向态 → `dragging` */
+export function webmStateKeyFor(
+  target: PetState | WebmState,
+  origin: WebmStateOrigin = "event",
+): WebmState {
+  if (target === "jumping") return origin === "event" ? "success" : "poke"
   if (target === "running-left" || target === "running-right") return "dragging"
   return target
 }
 
-/** WebM 状态键 → 语义态（用于复用事件/交互驱动说明；`dragging` 无对应事件语义态） */
+/** WebM 状态键 → 语义态（用于复用事件驱动说明；`poke`/`dragging` 无事件语义态） */
 export function webmSemanticPetState(state: WebmState): PetState | null {
-  if (state === "dragging") return null
-  return state === "poke" ? "jumping" : (state as PetState)
+  if (state === "dragging" || state === "poke") return null
+  return state === "success" ? "jumping" : (state as PetState)
 }
 
 export type PetBodyKind = "petdex" | "webm"
@@ -245,7 +253,7 @@ export function parseWebmPetJson(raw: unknown): ParsedWebmPetJson {
   }
 }
 
-/** 返回缺失的 `6 + 1` 必选状态列表 */
+/** 返回缺失的 `7 + 1` 必选状态列表 */
 export function missingWebmCoreStates(
   states: Partial<Record<WebmState, readonly unknown[]>>,
 ): WebmCoreState[] {
@@ -261,6 +269,7 @@ const WEBM_FALLBACK_CHAIN: Record<WebmState, readonly WebmState[]> = {
   waiting: ["waiting", "idle"],
   review: ["review", "running", "idle"],
   dragging: ["dragging", "running", "idle"],
+  success: ["success"],
   poke: ["poke", "waving"],
   waving: ["waving", "poke"],
   failed: ["failed"],
@@ -268,13 +277,15 @@ const WEBM_FALLBACK_CHAIN: Record<WebmState, readonly WebmState[]> = {
 
 /**
  * WebM 缺失状态回退解析（契约：docs/contracts/WebM宠物包格式.md §4.2）。
- * PetDex 专属的 `running-left`/`running-right` 映射为 `dragging`，`jumping` 映射为 `poke`。
+ * PetDex 专属的 `running-left`/`running-right` 映射为 `dragging`；`jumping` 按成因映射
+ * （事件源 → `success`，点击/空闲源 → `poke`）；缺 `success` 时不借用其他动作。
  */
 export function resolveWebmState(
   target: PetState | WebmState,
   available: Partial<Record<WebmState, readonly unknown[]>>,
+  origin: WebmStateOrigin = "event",
 ): WebmState | null {
-  const normalized = webmStateKeyFor(target)
+  const normalized = webmStateKeyFor(target, origin)
   for (const candidate of WEBM_FALLBACK_CHAIN[normalized]) {
     const list = available[candidate]
     if (list && list.length > 0) return candidate

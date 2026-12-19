@@ -27,6 +27,7 @@ WEBM_CORE_STATES = (
     "idle",
     "running",
     "poke",
+    "success",
     "waving",
     "waiting",
     "failed",

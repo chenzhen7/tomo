@@ -341,7 +341,7 @@ def main() -> None:
         )
     elif webm_missing_core:
         print(
-            f"  ⚠ WebM 身体缺少 6+1 核心态（{' / '.join(webm_missing_core)}）：本地导入可用，但上架市场会被拒绝",
+            f"  ⚠ WebM 身体缺少 7+1 核心态（{' / '.join(webm_missing_core)}）：本地导入可用，但上架市场会被拒绝",
             file=sys.stderr,
         )
     if size_mb > MARKET_MAX_MB:

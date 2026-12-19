@@ -957,11 +957,11 @@ describe("v5 WebM 角色包导入与导出", () => {
     expect(() => s.archive.importCharacterFromBuffer(badRatioZip)).toThrow(/宽高比不一致/)
   })
 
-  it("v5 导出要求 6+1 核心态齐全，补齐后可导出 v5 并 round-trip 导入", () => {
+  it("v5 导出要求 7+1 核心态齐全，补齐后可导出 v5 并 round-trip 导入", () => {
     const s = setup()
     const id = s.characterService.create("提弗洛斯")
     const webm = loadTestWebm()
-    // 缺 6+1 中的其他 6 个状态
+    // 缺 7+1 中的其他 7 个状态
     s.body.write(id, {
       kind: "webm",
       petJson: enc(
@@ -994,13 +994,14 @@ describe("v5 WebM 角色包导入与导出", () => {
     }
 
     const outZip = path.join(tmpDir, "out-v5.zip")
-    expect(() => s.archive.exportCharacter(id, outZip)).toThrow(/6\+1 核心动作/)
+    expect(() => s.archive.exportCharacter(id, outZip)).toThrow(/7\+1 核心动作/)
 
-    // 补齐 6+1 核心态后导出成功，manifest.version === 5
+    // 补齐 7+1 核心态后导出成功，manifest.version === 5
     const fullStates = {
       idle: "states/idle.webm",
       running: "states/running.webm",
       poke: "states/poke.webm",
+      success: "states/success.webm",
       waving: "states/waving.webm",
       waiting: "states/waiting.webm",
       failed: "states/failed.webm",

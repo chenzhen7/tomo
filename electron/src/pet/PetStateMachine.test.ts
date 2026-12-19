@@ -360,21 +360,22 @@ describe("PetStateMachine", () => {
     expect(ended).toEqual(["idle", "idle"])
   })
 
-  it("WebM 身体：poke 承接语义态 jumping 的视频与时长", () => {
+  it("WebM 身体：事件源 jumping 播 success，点击源 jumping 播 poke，各自按视频时长归位", () => {
     const { sm, ended } = setup()
     sm.setBody({
       kind: "webm",
       coverUrl: "tomo-res://char/1/cover.webp",
       states: {
         idle: [{ url: "tomo-res://char/1/states/idle.webm", durationMs: 2000 }],
-        poke: [{ url: "tomo-res://char/1/states/poke.webm", durationMs: 2400 }],
+        success: [{ url: "tomo-res://char/1/states/success.webm", durationMs: 2400 }],
+        poke: [{ url: "tomo-res://char/1/states/poke.webm", durationMs: 1800 }],
         waving: [{ url: "tomo-res://char/1/states/waving.webm", durationMs: 3200 }],
       },
       extras: [],
       meta: { width: 384, height: 416, codec: "V_VP9" },
     })
 
-    expect(sm.handleEvent("turn-complete")).toBe("jumping")
+    expect(sm.handleEvent("turn-complete")).toBe("success")
     vi.advanceTimersByTime(2399)
     expect(ended).toEqual([])
     vi.advanceTimersByTime(1)
@@ -382,11 +383,33 @@ describe("PetStateMachine", () => {
 
     expect(sm.handleClick()).toBe("waving")
     vi.advanceTimersByTime(3200)
-    expect(sm.handleClick()).toBe("jumping")
-    vi.advanceTimersByTime(2399)
+    expect(sm.handleClick()).toBe("poke")
+    vi.advanceTimersByTime(1799)
     expect(ended).toEqual(["idle", "idle"])
     vi.advanceTimersByTime(1)
     expect(ended).toEqual(["idle", "idle", "idle"])
+  })
+
+  it("WebM 缺 success：事件源 jumping 不借用 poke/waving，基础态照常归位", () => {
+    const { sm, ended } = setup()
+    sm.setBody({
+      kind: "webm",
+      coverUrl: "tomo-res://char/1/cover.webp",
+      states: {
+        idle: [{ url: "tomo-res://char/1/states/idle.webm", durationMs: 2000 }],
+        poke: [{ url: "tomo-res://char/1/states/poke.webm", durationMs: 1800 }],
+        waving: [{ url: "tomo-res://char/1/states/waving.webm", durationMs: 3200 }],
+      },
+      extras: [],
+      meta: { width: 384, height: 416, codec: "V_VP9" },
+    })
+
+    expect(sm.handleEvent("turn-complete")).toBe("idle")
+    expect(sm.getSnapshot()).toEqual({ base: "idle", transient: null })
+    expect(ended).toEqual([])
+    expect(sm.handleClick()).toBe("waving")
+    vi.advanceTimersByTime(3200)
+    expect(sm.handleClick()).toBe("poke")
   })
 
   it("残缺 WebM 包缺少 failed 时不借用正向动作，但基础态照常归位", () => {

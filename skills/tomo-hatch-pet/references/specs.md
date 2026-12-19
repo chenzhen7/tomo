@@ -7,7 +7,7 @@
 - 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
 - **推荐动作时长（仅作节奏参考，不作硬性约束）**：
   - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（基准帧即悬空姿势，全程悬空摇摆弹动且无缝循环）、`review` **4–5s**；
-  - **瞬时反应态**：`poke` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
+  - **瞬时反应态**：`poke`、`success` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
   - **额外互动 `extra-*`**：**3–6s**（低频触发且可被打断，可按表现需要适当放宽）；若所选模型最短档位为 `4s`（如 MiniMax / Veo），瞬时态直接按 `4s` 自然生成即可。
 
 ## 生成与转码细节
@@ -31,4 +31,4 @@
 <py> <skill>/scripts/webm_pet.py convert --input <clip.mp4> --out <work>/states/<state>.webm --width 384 --height 416 --fps 24
 ```
 
-- **打包校验**：`webm_pet.py package` 校验 `6 + 1` 核心动作齐备性、EBML 头字段与 `1%` 宽高比一致性，写入 `pet.json`（`"format": "tomo-webm"`）、`cover.webp` 与 `states/*.webm`（支持 `states/<state>-1.webm` 等最多 8 个变体以及 `extra-*.webm` 最多 16 个）。
+- **打包校验**：`webm_pet.py package` 校验 `7 + 1` 核心动作齐备性、EBML 头字段与 `1%` 宽高比一致性，写入 `pet.json`（`"format": "tomo-webm"`）、`cover.webp` 与 `states/*.webm`（支持 `states/<state>-1.webm` 等最多 8 个变体以及 `extra-*.webm` 最多 16 个）。

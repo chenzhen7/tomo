@@ -155,13 +155,13 @@ export class CharacterArchiveService {
     }
     const bindings = this.events.listBindingsForCharacter(characterId)
 
-    // 身体段：先取，缺则直接拒绝；WebM 身体导出必须配齐 6+1 核心态
+    // 身体段：先取，缺则直接拒绝；WebM 身体导出必须配齐 7+1 核心态
     const body = this.body.read(characterId)
     if (body.kind === "webm") {
       const parsed = parseWebmPetJson(parseBodyJson(body.petJson))
       const missingCore = missingWebmCoreStates(parsed.states)
       if (missingCore.length > 0) {
-        throw new Error(`导出要求配齐 6+1 核心动作，还缺：${missingCore.join(" / ")}`)
+        throw new Error(`导出要求配齐 7+1 核心动作，还缺：${missingCore.join(" / ")}`)
       }
     }
 

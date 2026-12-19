@@ -261,7 +261,7 @@ export function PetStatePlayer({
         {status === "ready" &&
           (isWebm ? (
             <div className="space-y-2.5">
-              <div role="group" aria-label="选择预览动作" className="grid grid-cols-4 gap-2">
+              <div role="group" aria-label="选择预览动作" className="grid grid-cols-3 gap-2">
                 {WEBM_ALL_STATES.map((action) => {
                   const clips = webmBody.states[action] ?? []
                   const available = clips.length > 0

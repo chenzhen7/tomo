@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""i2v.py — tomo-webm 图生视频编排工具（默认先试跑 idle 验货，确认后批量生成剩余 6 态）。
+"""i2v.py — tomo-webm 图生视频编排工具（默认先试跑 idle 验货，确认后批量生成剩余 7 态）。
 
 动作提示词读取 <work>/prompts.json；各状态首尾帧锁定自己的基准帧
-（idle/poke/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
+（idle/poke/success/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
 
 用法：
   # 1. 检查本机可用图生视频后端与环境变量
@@ -14,7 +14,7 @@
   # 3. 先试跑 1 条 idle 动作（自动垫纯绿幕 + 抠像转码为 states/idle.webm）
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax
 
-  # 4. 确认 idle 满意后，补齐剩余 6 个核心动作（已成功的自动跳过）
+  # 4. 确认 idle 满意后，补齐剩余 7 个核心动作（已成功的自动跳过）
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --all
 
   # 5. 经用户确认后重抽单个动作
@@ -80,7 +80,7 @@ DEFAULT_NEGATIVE_PROMPT = (
 )
 
 # idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png
-SHARED_BASE_STATES = frozenset({"idle", "poke", "waving", "failed"})
+SHARED_BASE_STATES = frozenset({"idle", "poke", "success", "waving", "failed"})
 # failed 按设计不传末帧（起始帧为 canonical-base，动作停在下沉姿势）
 FIRST_FRAME_ONLY_STATES = frozenset({"failed"})
 
@@ -502,7 +502,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
     if mode in ("idle_preview", "idle_ready") and not args.dry_run:
         summary["nextStep"] = (
             f"请先检查 {work_dir / 'states' / 'idle.webm'} 与 {cover_path} 效果；"
-            f"确认满意后加 --all 继续补全剩余 6 个核心动作；重抽前须先征得用户同意再加 --force。"
+            f"确认满意后加 --all 继续补全剩余 7 个核心动作；重抽前须先征得用户同意再加 --force。"
         )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
@@ -646,7 +646,7 @@ def main() -> None:
     p_gen.add_argument("--bg", choices=("green", "blue"), default="green", help="抠像幕布色（绿发/绿衣角色改用 blue）")
     p_gen.add_argument("--margin", type=float, default=0.08, help="动作安全留白比例")
     p_gen.add_argument("--states", default=None, help="显式指定动作列表（逗号或空格分隔）")
-    p_gen.add_argument("--all", action="store_true", help="生成全部 6+1 核心动作（跳过已存在项）")
+    p_gen.add_argument("--all", action="store_true", help="生成全部 7+1 核心动作（跳过已存在项）")
     p_gen.add_argument("--force", action="store_true", help="经用户确认后强制重抽指定动作，不复用已有 raw/webm")
     p_gen.add_argument("--prompt-file", default=None, help="各状态动作提示词 JSON（默认 <work>/prompts.json）")
     p_gen.add_argument("--style-notes", default="", help="附加画风或动作细节描述")

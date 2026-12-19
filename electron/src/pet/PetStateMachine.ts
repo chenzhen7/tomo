@@ -5,7 +5,6 @@ import {
   webmStateKeyFor,
   type PetBodyDescriptor,
   type PetState,
-  type WebmState,
 } from "../../../src/shared/pet"
 import {
   IDLE_SILENCE_MS,
@@ -112,7 +111,7 @@ export class PetStateMachine {
     // WebM 身体且该瞬时态（及回退链）完全缺失时，不阻塞基础态迁移，直接返回基础态变化
     const resolvedWebm =
       this.body?.kind === "webm"
-        ? resolveWebmState(action.transient, this.body.states)
+        ? resolveWebmState(action.transient, this.body.states, "event")
         : action.transient
     if (resolvedWebm === null) {
       return action.base && !this.transient ? this.base : null
@@ -127,9 +126,9 @@ export class PetStateMachine {
     ) {
       return null
     }
-    const { durationMs, variant } = this.pickDurationAndVariant(resolvedWebm)
+    const { durationMs, variant } = this.pickDurationAndVariant(action.transient, "event")
     this.startTransient(action.transient, "event", durationMs, variant)
-    return this.transient
+    return this.displayTarget(action.transient)
   }
 
   /**
@@ -185,16 +184,16 @@ export class PetStateMachine {
     }
     // 只有真正播出去的动作才推进游标：被挡下的那一次没播，不该占掉池子里的下一格
     this.interactionCursor++
-    const { durationMs, variant } = this.pickDurationAndVariant(next)
+    const { durationMs, variant } = this.pickDurationAndVariant(next, origin)
     this.startTransient(next, origin, durationMs, variant)
-    return this.transient
+    return this.displayTarget(next)
   }
 
   private interactionPool(): readonly (TransientState | ExtraActionKey)[] {
     if (this.body?.kind !== "webm") return INTERACTION_ACTIONS
     const pool: (TransientState | ExtraActionKey)[] = []
     for (const s of INTERACTION_ACTIONS) {
-      if (this.body.states[webmStateKeyFor(s)]?.length) pool.push(s)
+      if (this.body.states[webmStateKeyFor(s, "interaction")]?.length) pool.push(s)
     }
     for (let i = 0; i < this.body.extras.length; i++) {
       pool.push(`extra:${i}`)
@@ -203,7 +202,8 @@ export class PetStateMachine {
   }
 
   private pickDurationAndVariant(
-    target: TransientState | WebmState | ExtraActionKey,
+    target: TransientState | ExtraActionKey,
+    origin: TransientOrigin,
   ): { durationMs: number; variant: number } {
     if (this.body?.kind === "webm") {
       if (isExtraActionKey(target)) {
@@ -211,7 +211,8 @@ export class PetStateMachine {
         const clip = this.body.extras[idx]
         return { durationMs: clip?.durationMs ?? 1200, variant: 0 }
       }
-      const clips = this.body.states[webmStateKeyFor(target)]
+      const resolved = resolveWebmState(target, this.body.states, origin)
+      const clips = resolved ? this.body.states[resolved] : undefined
       if (clips && clips.length > 0) {
         const variant = Math.floor(Math.random() * clips.length)
         return { durationMs: clips[variant].durationMs, variant }
@@ -220,7 +221,20 @@ export class PetStateMachine {
     if (isExtraActionKey(target)) {
       return { durationMs: 1200, variant: 0 }
     }
-    return { durationMs: stateDurationMs(target as PetState), variant: 0 }
+    return { durationMs: stateDurationMs(target), variant: 0 }
+  }
+
+  /**
+   * 内部状态保留语义态（优先级仍按 `jumping` 比较），下发渲染器时按成因换成 WebM 动作键：
+   * 事件源 `jumping` → `success`，点击/空闲源 `jumping` → `poke`。
+   */
+  private displayTarget(target: TransientState | ExtraActionKey): PetActionTarget {
+    if (isExtraActionKey(target)) return target
+    if (this.body?.kind === "webm") {
+      const resolved = resolveWebmState(target, this.body.states, this.transientOrigin)
+      if (resolved) return resolved
+    }
+    return target
   }
 
   /**
@@ -244,7 +258,7 @@ export class PetStateMachine {
         this.clearTransient()
       }
     }
-    return this.transient ?? this.base
+    return this.transient ? this.displayTarget(this.transient) : this.base
   }
 
   /** 切换当前 Agent：对旧 Agent 的事实镜像全部作废，回到 idle，空闲节奏与游标一并重来 */

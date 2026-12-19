@@ -22,7 +22,7 @@ from typing import Optional, Tuple
 
 from PIL import Image
 
-WEBM_CORE_STATES = ("idle", "running", "poke", "waving", "waiting", "failed", "dragging")
+WEBM_CORE_STATES = ("idle", "running", "poke", "success", "waving", "waiting", "failed", "dragging")
 WEBM_ALL_STATES = WEBM_CORE_STATES + ("review",)
 
 ID_EBML = 0x1A45DFA3
@@ -343,6 +343,8 @@ def cmd_convert(args: argparse.Namespace) -> None:
         "format=yuva420p",
         f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos",
         f"pad={tw}:{th}:(ow-iw)/2:oh-ih:color=0x00000000",
+        # lanczos/bicubic 会把 alpha=0 抬成 1~3；这点底噪会让按 alpha>0 取剪影的白描边把整张画布叠出一层透明膜
+        "lutyuv=a='if(lt(val,8),0,val)'",
         f"fps={args.fps}",
     ])
     vf = ",".join(filters)
@@ -396,7 +398,7 @@ def cmd_package(args: argparse.Namespace) -> None:
 
     missing = [s for s in WEBM_CORE_STATES if s not in states]
     if missing and not args.allow_partial:
-        raise ValueError(f"缺少 6+1 核心动作：{' / '.join(missing)}")
+        raise ValueError(f"缺少 7+1 核心动作：{' / '.join(missing)}")
 
     extras: list[str] = []
     for p in sorted(states_dir.glob("extra-*.webm")):

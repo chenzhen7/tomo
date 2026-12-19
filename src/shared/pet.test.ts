@@ -502,12 +502,13 @@ describe("WebM 宠物包契约（tomo-webm）", () => {
     expect(parsed.extras).toEqual(["states/extra-tea.webm"])
   })
 
-  it("missingWebmCoreStates 检查 6+1 必选态（不含可选 review）", () => {
+  it("missingWebmCoreStates 检查 7+1 必选态（不含可选 review）", () => {
     const full = Object.fromEntries(WEBM_CORE_STATES.map((s) => [s, ["states/a.webm"]]))
     expect(missingWebmCoreStates(full)).toEqual([])
     expect(missingWebmCoreStates({ idle: ["states/idle.webm"] })).toEqual([
       "running",
       "poke",
+      "success",
       "waving",
       "waiting",
       "failed",
@@ -520,14 +521,22 @@ describe("WebM 宠物包契约（tomo-webm）", () => {
     expect(resolveWebmState("review", { running: ["r"], idle: ["a"] })).toBe("running")
     expect(resolveWebmState("running-left", { dragging: ["d"], idle: ["a"] })).toBe("dragging")
     expect(resolveWebmState("running-right", { running: ["r"], idle: ["a"] })).toBe("running")
-    expect(resolveWebmState("jumping", { poke: ["p"], waving: ["w"] })).toBe("poke")
-    expect(resolveWebmState("jumping", { waving: ["w"] })).toBe("waving")
+    expect(resolveWebmState("jumping", { success: ["s"], poke: ["p"], waving: ["w"] })).toBe("success")
+    expect(resolveWebmState("jumping", { poke: ["p"], waving: ["w"] })).toBeNull()
+    expect(resolveWebmState("jumping", { waving: ["w"] })).toBeNull()
+    expect(resolveWebmState("success", { poke: ["p"], waving: ["w"] })).toBeNull()
+    expect(resolveWebmState("jumping", { poke: ["p"] }, "interaction")).toBe("poke")
+    expect(resolveWebmState("jumping", { success: ["s"], waving: ["w"] }, "interaction")).toBe("waving")
+    expect(resolveWebmState("jumping", { success: ["s"] }, "interaction")).toBeNull()
     expect(resolveWebmState("poke", { waving: ["w"] })).toBe("waving")
     expect(resolveWebmState("waving", { poke: ["p"] })).toBe("poke")
     expect(resolveWebmState("waving", { idle: ["a"] })).toBeNull()
     expect(resolveWebmState("failed", { waving: ["w"], idle: ["a"] })).toBeNull()
-    expect(webmStateKeyFor("jumping")).toBe("poke")
-    expect(webmSemanticPetState("poke")).toBe("jumping")
+    expect(webmStateKeyFor("jumping")).toBe("success")
+    expect(webmStateKeyFor("jumping", "interaction")).toBe("poke")
+    expect(webmStateKeyFor("jumping", "idle")).toBe("poke")
+    expect(webmSemanticPetState("success")).toBe("jumping")
+    expect(webmSemanticPetState("poke")).toBeNull()
     expect(webmSemanticPetState("dragging")).toBeNull()
   })
 })

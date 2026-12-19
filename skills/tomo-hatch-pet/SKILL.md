@@ -5,7 +5,7 @@ description: Create transparent tomo-webm desktop pets (`cover.webp` + `states/*
 
 # Hatch Pet (`tomo-webm`)
 
-产出透明通道 VP9 WebM 格式的 tomo 桌宠身体资产（`cover.webp` + `states/*.webm` + `pet.json`），包含 **6 + 1 核心动作**（`idle` / `running` / `poke` / `waving` / `waiting` / `failed` + `dragging`）、可选 `review`、每态多变体及 `extra-*.webm` 额外互动动作。
+产出透明通道 VP9 WebM 格式的 tomo 桌宠身体资产（`cover.webp` + `states/*.webm` + `pet.json`），包含 **7 + 1 核心动作**（`idle` / `running` / `poke` / `success` / `waving` / `waiting` / `failed` + `dragging`）、可选 `review`、每态多变体及 `extra-*.webm` 额外互动动作。
 
 - **`<skill>`** = 本 skill 所在目录；**`<py>`** = 可用 Python 3.8+ 启动器（Windows 先试 `py -3` 再试 `python`，macOS/Linux 先试 `python3` 再试 `python`）。
 - 依赖：Python 3.8+ 与 Pillow（`<py> -m pip install Pillow`）、带 `libvpx-vp9` 的 ffmpeg。

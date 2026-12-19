@@ -23,7 +23,7 @@ characters/<角色名>/
 ├── references/          # ① 采集的官方立绘（步骤⑥ 的参考图；草稿，不进包）
 ├── pet.json             # tomo-webm 身体段元数据
 ├── cover.webp           # 身体段静态封面（亦接受 cover.png）
-├── states/*.webm        # 身体段透明 VP9 视频（6+1 核心态 + 可选 review / extra-*）
+├── states/*.webm        # 身体段透明 VP9 视频（7+1 核心态 + 可选 review / extra-*）
 ├── manifest.json        # pack.py 生成（version: 5）
 └── out/<角色名>.zip     # pack.py 产出的交付物（就是它，交给用户导入）
 ```
@@ -191,13 +191,13 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
 
 ### ⑥ 身体段（`tomo-webm`，上架必需）
 
-桌宠身体采用 **`tomo-webm` 透明通道 VP9 WebM** 格式（`pet.json` + `cover.(webp|png)` + `states/*.webm`，**6+1 核心态**为 `idle` / `running` / `poke` / `waving` / `waiting` / `failed` + `dragging`，可选 `review` 与 `extra-*.webm`）。
+桌宠身体采用 **`tomo-webm` 透明通道 VP9 WebM** 格式（`pet.json` + `cover.(webp|png)` + `states/*.webm`，**7+1 核心态**为 `idle` / `running` / `poke` / `success` / `waving` / `waiting` / `failed` + `dragging`，可选 `review` 与 `extra-*.webm`）。
 
 两条路径取得身体段（缺身体仍可打包供本地纯语音使用，但无法上架市场）：
 1. **以该角色为原型定制 `tomo-webm` 身体**（推荐）：加载与 `make-character` 同目录的 **`tomo-hatch-pet`** skill：
    - 先准备基准静态图 `canonical-base.png`（用户自带 / Agent 生图 / `image_gen.py`）；
    - 运行 `i2v.py check` 扫描图生视频密钥（MiniMax 海螺 / 通义万相 Wan / 可灵 Kling / Google Veo；若语言阶段已配 `MINIMAX_API_KEY` 可直接提示复用）；
-   - 先用 `i2v.py generate` 试跑并验收 `idle.webm`，满意后加 `--all` 生成剩余 6 个核心动作；
+   - 先用 `i2v.py generate` 试跑并验收 `idle.webm`，满意后加 `--all` 生成剩余 7 个核心动作；
    - 运行 `webm_pet.py package` 校验并落盘进 `characters/<角色名>/`。
 2. **自带完整 `tomo-webm` 身体**：外部做好的 `pet.json` + `cover.webp` + `states/*.webm` 直接放到 `characters/<角色名>/` 根级并运行校验。
 
@@ -217,7 +217,7 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
 
 | 上架门槛 | 怎么补 |
 |---|---|
-| 身体段齐备（`tomo-webm`：`pet.json` + `cover` + `6+1` 核心动作） | 回到步骤⑥ |
+| 身体段齐备（`tomo-webm`：`pet.json` + `cover` + `7+1` 核心动作） | 回到步骤⑥ |
 | **8 个可绑事件各至少一条语音**（逐事件检查） | 回到步骤③ 补齐缺失事件 |
 
 ## 后端能力与条款

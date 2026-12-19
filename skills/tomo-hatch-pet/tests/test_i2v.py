@@ -625,6 +625,13 @@ class I2VProviderTests(unittest.TestCase):
         self.assertEqual(probed["codec"], "V_VP9")
         self.assertEqual(probed["alpha_mode"], 1)
         self.assertEqual((probed["width"], probed["height"]), (384, 416))
+        # 背景 alpha 必须是真正的 0；残留 1~3 会被白色描边和命中检测当成剪影
+        first_frame = subprocess.run(
+            [ffmpeg, "-v", "error", "-c:v", "libvpx-vp9", "-i", str(out_webm), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        self.assertEqual(first_frame[3], 0)
 
 
 if __name__ == "__main__":

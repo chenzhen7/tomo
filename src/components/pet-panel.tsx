@@ -29,6 +29,7 @@ import {
   INTERACTION_DRIVERS,
   isExtraActionKey,
   PET_STATE_KIND,
+  WEBM_INTERACTION_DRIVERS,
   WEBM_STATE_KIND,
   type ExtraActionKey,
   type PetStateKind,
@@ -102,13 +103,9 @@ export function PetPanel({
       : []
     : eventsDriving(previewState)
   const activeInteractions = webmBody
-    ? webmTarget === "dragging"
-      ? ["拖拽宠物"]
-      : isExtraActionKey(webmTarget)
-        ? ["点击宠物", "空闲小动作"]
-        : webmSemantic
-          ? INTERACTION_DRIVERS[webmSemantic]
-          : []
+    ? isExtraActionKey(webmTarget)
+      ? ["点击宠物", "空闲小动作"]
+      : WEBM_INTERACTION_DRIVERS[webmTarget]
     : INTERACTION_DRIVERS[previewState]
   const activeFrames = PET_STATE_FRAME_MS[previewState].length
   const activeDuration = webmBody
@@ -269,7 +266,7 @@ export function PetPanel({
                   <div
                     role="group"
                     aria-label="选择预览动作"
-                    className="grid grid-cols-4 gap-2"
+                    className="grid grid-cols-3 gap-2"
                   >
                     {WEBM_ALL_STATES.map((action) => {
                       const clips = webmBody.states[action] ?? []

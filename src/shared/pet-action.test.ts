@@ -12,6 +12,7 @@ import {
   nextIdleDelayMs,
   PET_ACTION,
   PET_STATE_KIND,
+  WEBM_INTERACTION_DRIVERS,
   WEBM_STATE_KIND,
   RESTORE_EVENTS,
   TRANSIENT_PRIORITY,
@@ -45,12 +46,22 @@ describe("PET_STATE_KIND", () => {
 })
 
 describe("WEBM_STATE_KIND", () => {
-  it("WebM 状态表与分类对齐：poke 为瞬时态", () => {
+  it("WebM 状态表与分类对齐：poke 与 success 均为瞬时态", () => {
     expect(Object.keys(WEBM_STATE_KIND).sort()).toEqual([...WEBM_ALL_STATES].sort())
     expect(WEBM_STATE_KIND.poke).toBe("transient")
+    expect(WEBM_STATE_KIND.success).toBe("transient")
     expect(WEBM_ALL_STATES).toContain("poke")
+    expect(WEBM_ALL_STATES).toContain("success")
     expect(WEBM_ALL_STATES).not.toContain("jumping")
     expect(WEBM_STATE_LABEL.poke).toBe("戳一戳")
+    expect(WEBM_STATE_LABEL.success).toBe("成功")
+  })
+
+  it("WebM 事件之外的来源按拆分后的动作键记录：poke 来自点击/空闲，success 不来自交互", () => {
+    expect(Object.keys(WEBM_INTERACTION_DRIVERS).sort()).toEqual([...WEBM_ALL_STATES].sort())
+    expect(WEBM_INTERACTION_DRIVERS.poke).toEqual(["点击宠物", "空闲小动作"])
+    expect(WEBM_INTERACTION_DRIVERS.success).toEqual([])
+    expect(WEBM_INTERACTION_DRIVERS.waving).toEqual(["点击宠物", "空闲小动作"])
   })
 })
 

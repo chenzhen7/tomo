@@ -26,6 +26,7 @@
 │   ├── idle.webm
 │   ├── running.webm
 │   ├── poke.webm
+│   ├── success.webm
 │   ├── waving.webm
 │   ├── waiting.webm
 │   ├── failed.webm
@@ -71,12 +72,12 @@
 | 方向 | 要求 |
 |---|---|
 | **本地导入** | 允许只有语音、或仅有身体；两者都缺则拒绝。语音缺部分事件也可本地导入使用 |
-| **分享 / 上架市场** | 必须两件齐备：**完整 `tomo-webm` 身体**（`pet.json` + `cover.(webp\|png)` + `6+1` 核心动作 `.webm`）+ **8 个可绑事件各至少一条音频**；`persona.txt` 可选 |
+| **分享 / 上架市场** | 必须两件齐备：**完整 `tomo-webm` 身体**（`pet.json` + `cover.(webp\|png)` + `7+1` 核心动作 `.webm`）+ **8 个可绑事件各至少一条音频**；`persona.txt` 可选 |
 
 ## 5. `tomo-webm` 身体段规格
 
 - `pet.json` 必须声明 `"format": "tomo-webm"`、`"version": 1`、`"cover": "cover.(webp|png)"`、`"states": {...}`，可选 `"name"` 与 `"extras": [...]`
-- **6 + 1 必选核心动作**：`idle`、`running`、`poke`、`waving`、`waiting`、`failed`、`dragging`（`review` 可选；每态支持单路径或 ≤ 8 个变体数组；`extras` 最多 16 个）
+- **7 + 1 必选核心动作**：`idle`、`running`、`poke`、`success`、`waving`、`waiting`、`failed`、`dragging`（`review` 可选；每态支持单路径或 ≤ 8 个变体数组；`extras` 最多 16 个）
 - **WebM 容器校验**：
   - `DocType === "webm"`
   - `CodecID === "V_VP9"`
@@ -84,4 +85,4 @@
   - 分辨率 `128–1920`、时长 `300ms–15,000ms`
   - 单 `.webm` ≤ `10MB`，`cover` ≤ `5MB`
   - 同包内 `cover` 与所有 `.webm` 宽高比误差 `<= 1%`（推荐 `384×416` 或 `576×624`，`12:13` 比例）
-- **推荐制作时长（仅作参考，不作强校验）**：基础循环态 `3–6s`（`idle` 4.5–6s / `running` 3–4s / `waiting` 4–5s / `dragging` 2.5–4s / `review` 4–5s），瞬时反应态 `1.5–3s`（`poke` 1.5–2.5s / `waving` 与 `failed` 2–3s），`extra-*` 动作 `3–6s`。
+- **推荐制作时长（仅作参考，不作强校验）**：基础循环态 `3–6s`（`idle` 4.5–6s / `running` 3–4s / `waiting` 4–5s / `dragging` 2.5–4s / `review` 4–5s），瞬时反应态 `1.5–3s`（`poke`、`success` 1.5–2.5s / `waving` 与 `failed` 2–3s），`extra-*` 动作 `3–6s`。
