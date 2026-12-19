@@ -2,7 +2,7 @@
 """i2v.py — tomo-webm 图生视频编排工具（默认先试跑 idle 验货，确认后批量生成剩余 6 态）。
 
 动作提示词读取 <work>/prompts.json；各状态首尾帧锁定自己的基准帧
-（idle/jumping/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
+（idle/poke/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
 
 用法：
   # 1. 检查本机可用图生视频后端与环境变量
@@ -18,7 +18,7 @@
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --all
 
   # 5. 经用户确认后重抽单个动作
-  <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --states jumping --force
+  <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --states poke --force
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ DEFAULT_NEGATIVE_PROMPT = (
 )
 
 # idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png
-SHARED_BASE_STATES = frozenset({"idle", "jumping", "waving", "failed"})
+SHARED_BASE_STATES = frozenset({"idle", "poke", "waving", "failed"})
 # failed 按设计不传末帧（起始帧为 canonical-base，动作停在下沉姿势）
 FIRST_FRAME_ONLY_STATES = frozenset({"failed"})
 

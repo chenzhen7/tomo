@@ -5,7 +5,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 
 # Hatch Pet (`tomo-webm`)
 
-产出透明通道 VP9 WebM 格式的 tomo 桌宠身体资产（`cover.webp` + `states/*.webm` + `pet.json`），支持 **6 + 1 核心动作**（`idle` / `running` / `jumping` / `waving` / `waiting` / `failed` + `dragging`）、可选 `review`、每态多变体及 `extra-*.webm` 额外互动动作。
+产出透明通道 VP9 WebM 格式的 tomo 桌宠身体资产（`cover.webp` + `states/*.webm` + `pet.json`），支持 **6 + 1 核心动作**（`idle` / `running` / `poke` / `waving` / `waiting` / `failed` + `dragging`）、可选 `review`、每态多变体及 `extra-*.webm` 额外互动动作。
 
 > 本文档两个命令占位符：
 > **`<skill>`** = 本 skill 所在目录；
@@ -27,7 +27,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 - 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
 - **推荐动作时长（仅作节奏参考，不作硬性约束）**：
   - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（基准帧即悬空姿势，全程悬空晃动）、`review` **4–5s**；
-  - **瞬时反应态**：`jumping` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
+  - **瞬时反应态**：`poke` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
   - **额外互动 `extra-*`**：**3–6s**（低频触发且可被打断，可按表现需要适当放宽）；若所选模型最短档位为 `4s`（如 MiniMax / Veo），瞬时态直接按 `4s` 自然生成即可。
 
 ## 标准制作流程
@@ -80,7 +80,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 - **基准帧姿势词**：需要独立基准帧的状态各写一段姿势描述（姿势与道具由 AI 自由设计，不限制道具），写入 `<work>/base-prompts/<state>.md`。
 
 基准帧归属：
-- `idle`、`jumping`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
+- `idle`、`poke`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
 - 其余状态（`running`、`waiting`、`dragging`、`review`、`extra-*`）及其每个 `-N` 变体各自使用 `<work>/bases/<state>.png`。
 
 用户确认设计后，以 `canonical-base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行：
@@ -137,7 +137,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
   --base <work>/canonical-base.png \
   --work <work> \
   --provider <后端ID> \
-  --states jumping --force
+  --states poke --force
 
 # 生成额外互动动作（如喝茶 extra-tea；先按步骤 3 设计并生成 bases/extra-tea.png）
 <py> <skill>/scripts/i2v.py generate \

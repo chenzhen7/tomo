@@ -32,6 +32,8 @@ import {
   parseWebmPetJson,
   missingWebmCoreStates,
   resolveWebmState,
+  webmSemanticPetState,
+  webmStateKeyFor,
   WEBM_CORE_STATES,
   previewGeometryError,
   sheetGeometryError,
@@ -505,7 +507,7 @@ describe("WebM 宠物包契约（tomo-webm）", () => {
     expect(missingWebmCoreStates(full)).toEqual([])
     expect(missingWebmCoreStates({ idle: ["states/idle.webm"] })).toEqual([
       "running",
-      "jumping",
+      "poke",
       "waving",
       "waiting",
       "failed",
@@ -518,8 +520,14 @@ describe("WebM 宠物包契约（tomo-webm）", () => {
     expect(resolveWebmState("review", { running: ["r"], idle: ["a"] })).toBe("running")
     expect(resolveWebmState("running-left", { dragging: ["d"], idle: ["a"] })).toBe("dragging")
     expect(resolveWebmState("running-right", { running: ["r"], idle: ["a"] })).toBe("running")
+    expect(resolveWebmState("jumping", { poke: ["p"], waving: ["w"] })).toBe("poke")
     expect(resolveWebmState("jumping", { waving: ["w"] })).toBe("waving")
+    expect(resolveWebmState("poke", { waving: ["w"] })).toBe("waving")
+    expect(resolveWebmState("waving", { poke: ["p"] })).toBe("poke")
     expect(resolveWebmState("waving", { idle: ["a"] })).toBeNull()
     expect(resolveWebmState("failed", { waving: ["w"], idle: ["a"] })).toBeNull()
+    expect(webmStateKeyFor("jumping")).toBe("poke")
+    expect(webmSemanticPetState("poke")).toBe("jumping")
+    expect(webmSemanticPetState("dragging")).toBeNull()
   })
 })

@@ -12,13 +12,14 @@ import {
   nextIdleDelayMs,
   PET_ACTION,
   PET_STATE_KIND,
+  WEBM_STATE_KIND,
   RESTORE_EVENTS,
   TRANSIENT_PRIORITY,
   transientPriority,
   type TransientOrigin,
   type TransientState,
 } from "./pet-action"
-import { PET_STATE_ROWS, type PetState } from "./pet"
+import { PET_STATE_ROWS, WEBM_ALL_STATES, WEBM_STATE_LABEL, type PetState } from "./pet"
 
 describe("PET_STATE_KIND", () => {
   it("9 个 PetDex 状态行全覆盖，无多无漏", () => {
@@ -40,6 +41,16 @@ describe("PET_STATE_KIND", () => {
     expect(Object.keys(TRANSIENT_PRIORITY).sort()).toEqual(["failed", "jumping", "waving"])
     expect(TRANSIENT_PRIORITY.failed).toBeGreaterThan(TRANSIENT_PRIORITY.jumping)
     expect(TRANSIENT_PRIORITY.jumping).toBeGreaterThanOrEqual(TRANSIENT_PRIORITY.waving)
+  })
+})
+
+describe("WEBM_STATE_KIND", () => {
+  it("WebM 状态表与分类对齐：poke 为瞬时态", () => {
+    expect(Object.keys(WEBM_STATE_KIND).sort()).toEqual([...WEBM_ALL_STATES].sort())
+    expect(WEBM_STATE_KIND.poke).toBe("transient")
+    expect(WEBM_ALL_STATES).toContain("poke")
+    expect(WEBM_ALL_STATES).not.toContain("jumping")
+    expect(WEBM_STATE_LABEL.poke).toBe("戳一戳")
   })
 })
 

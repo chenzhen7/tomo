@@ -191,7 +191,7 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
 
 ### ⑥ 身体段（`tomo-webm`，上架必需）
 
-桌宠身体采用 **`tomo-webm` 透明通道 VP9 WebM** 格式（`pet.json` + `cover.(webp|png)` + `states/*.webm`，**6+1 核心态**为 `idle` / `running` / `jumping` / `waving` / `waiting` / `failed` + `dragging`，可选 `review` 与 `extra-*.webm`）。
+桌宠身体采用 **`tomo-webm` 透明通道 VP9 WebM** 格式（`pet.json` + `cover.(webp|png)` + `states/*.webm`，**6+1 核心态**为 `idle` / `running` / `poke` / `waving` / `waiting` / `failed` + `dragging`，可选 `review` 与 `extra-*.webm`）。
 
 两条路径取得身体段（缺身体仍可打包供本地纯语音使用，但无法上架市场）：
 1. **以该角色为原型定制 `tomo-webm` 身体**（推荐）：加载与 `make-character` 同目录的 **`tomo-hatch-pet`** skill：

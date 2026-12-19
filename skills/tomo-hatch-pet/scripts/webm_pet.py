@@ -22,7 +22,7 @@ from typing import Optional, Tuple
 
 from PIL import Image
 
-WEBM_CORE_STATES = ("idle", "running", "jumping", "waving", "waiting", "failed", "dragging")
+WEBM_CORE_STATES = ("idle", "running", "poke", "waving", "waiting", "failed", "dragging")
 WEBM_ALL_STATES = WEBM_CORE_STATES + ("review",)
 
 ID_EBML = 0x1A45DFA3

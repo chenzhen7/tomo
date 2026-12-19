@@ -26,7 +26,7 @@ WEBM_MAX_EXTRAS = 16
 WEBM_CORE_STATES = (
     "idle",
     "running",
-    "jumping",
+    "poke",
     "waving",
     "waiting",
     "failed",

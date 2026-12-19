@@ -48,11 +48,11 @@ export const WEBM_COVER_NAMES = ["cover.webp", "cover.png"] as const
 export const WEBM_MAX_VARIANTS_PER_STATE = 8
 export const WEBM_MAX_EXTRAS = 16
 
-/** `6 + 1` 必选状态：6 个事件核心态 + 1 个统一拖拽态 */
+/** `6 + 1` 必选状态：6 个事件核心态 + 1 个统一拖拽态（`poke` 对应 PetDex 的 `jumping` 瞬时态） */
 export const WEBM_CORE_STATES = [
   "idle",
   "running",
-  "jumping",
+  "poke",
   "waving",
   "waiting",
   "failed",
@@ -67,12 +67,25 @@ export type WebmState = (typeof WEBM_ALL_STATES)[number]
 export const WEBM_STATE_LABEL: Record<WebmState, string> = {
   idle: "待机",
   running: "工作中",
-  jumping: "跳跃",
+  poke: "戳一戳",
   waving: "打招呼",
   waiting: "等待",
   failed: "失败",
   dragging: "拖拽中",
   review: "检查中",
+}
+
+/** 语义态（PetState）→ WebM 包内状态键：`jumping` 对应 `poke`，方向态对应 `dragging` */
+export function webmStateKeyFor(target: PetState | WebmState): WebmState {
+  if (target === "jumping") return "poke"
+  if (target === "running-left" || target === "running-right") return "dragging"
+  return target
+}
+
+/** WebM 状态键 → 语义态（用于复用事件/交互驱动说明；`dragging` 无对应事件语义态） */
+export function webmSemanticPetState(state: WebmState): PetState | null {
+  if (state === "dragging") return null
+  return state === "poke" ? "jumping" : (state as PetState)
 }
 
 export type PetBodyKind = "petdex" | "webm"
@@ -248,21 +261,20 @@ const WEBM_FALLBACK_CHAIN: Record<WebmState, readonly WebmState[]> = {
   waiting: ["waiting", "idle"],
   review: ["review", "running", "idle"],
   dragging: ["dragging", "running", "idle"],
-  jumping: ["jumping", "waving"],
-  waving: ["waving", "jumping"],
+  poke: ["poke", "waving"],
+  waving: ["waving", "poke"],
   failed: ["failed"],
 }
 
 /**
  * WebM 缺失状态回退解析（契约：docs/contracts/WebM宠物包格式.md §4.2）。
- * PetDex 专属的 `running-left`/`running-right` 会先映射为 `dragging`。
+ * PetDex 专属的 `running-left`/`running-right` 映射为 `dragging`，`jumping` 映射为 `poke`。
  */
 export function resolveWebmState(
   target: PetState | WebmState,
   available: Partial<Record<WebmState, readonly unknown[]>>,
 ): WebmState | null {
-  const normalized: WebmState =
-    target === "running-left" || target === "running-right" ? "dragging" : target
+  const normalized = webmStateKeyFor(target)
   for (const candidate of WEBM_FALLBACK_CHAIN[normalized]) {
     const list = available[candidate]
     if (list && list.length > 0) return candidate

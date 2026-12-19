@@ -1000,7 +1000,7 @@ describe("v5 WebM 角色包导入与导出", () => {
     const fullStates = {
       idle: "states/idle.webm",
       running: "states/running.webm",
-      jumping: "states/jumping.webm",
+      poke: "states/poke.webm",
       waving: "states/waving.webm",
       waiting: "states/waiting.webm",
       failed: "states/failed.webm",

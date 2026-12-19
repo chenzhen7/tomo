@@ -2,6 +2,7 @@ import { isAbstractEvent, type AbstractEvent } from "../../../src/shared/events"
 import {
   resolveWebmState,
   stateDurationMs,
+  webmStateKeyFor,
   type PetBodyDescriptor,
   type PetState,
   type WebmState,
@@ -193,7 +194,7 @@ export class PetStateMachine {
     if (this.body?.kind !== "webm") return INTERACTION_ACTIONS
     const pool: (TransientState | ExtraActionKey)[] = []
     for (const s of INTERACTION_ACTIONS) {
-      if (this.body.states[s]?.length) pool.push(s)
+      if (this.body.states[webmStateKeyFor(s)]?.length) pool.push(s)
     }
     for (let i = 0; i < this.body.extras.length; i++) {
       pool.push(`extra:${i}`)
@@ -210,7 +211,7 @@ export class PetStateMachine {
         const clip = this.body.extras[idx]
         return { durationMs: clip?.durationMs ?? 1200, variant: 0 }
       }
-      const clips = this.body.states[target]
+      const clips = this.body.states[webmStateKeyFor(target)]
       if (clips && clips.length > 0) {
         const variant = Math.floor(Math.random() * clips.length)
         return { durationMs: clips[variant].durationMs, variant }

@@ -42,7 +42,7 @@ export const WEBM_STATE_KIND = {
   waiting: "base",
   review: "base",
   waving: "transient",
-  jumping: "transient",
+  poke: "transient",
   failed: "transient",
   dragging: "drag",
 } as const satisfies Record<WebmState, PetStateKind>

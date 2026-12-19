@@ -16,7 +16,7 @@ my-webm-pet/
 └── states/                      # 透明通道 VP9 WebM（yuva420p）
     ├── idle.webm                # 也可为 idle-1.webm / idle-2.webm 等任意安全相对路径
     ├── running.webm
-    ├── jumping.webm
+    ├── poke.webm
     ├── waving.webm
     ├── waiting.webm
     ├── failed.webm
@@ -44,7 +44,7 @@ my-webm-pet/
   "states": {
     "idle": ["states/idle-1.webm", "states/idle-2.webm"],
     "running": "states/running.webm",
-    "jumping": "states/jumping.webm",
+    "poke": "states/poke.webm",
     "waving": "states/waving.webm",
     "waiting": "states/waiting.webm",
     "failed": "states/failed.webm",
@@ -64,10 +64,10 @@ my-webm-pet/
 - `version`：固定 `1`；
 - `name`：可选非空字符串（纯 WebM 包导入缺 `manifest.json` 时取它作角色名，延续 `pickPetName` 兜底规则）；
 - `cover`：相对安全路径（仅允许 `.webp` / `.png`，不可含 `..` 或绝对路径，文件必须存在）；
-- `states`：对象，键必须属于 `{ "idle", "running", "jumping", "waving", "waiting", "failed", "dragging", "review" }`；
+- `states`：对象，键必须属于 `{ "idle", "running", "poke", "waving", "waiting", "failed", "dragging", "review" }`；
   - 每个值为非空相对 `.webm` 路径或非空字符串数组（变体列表，去重、每态上限 **8** 个变体）；
   - **完整性门槛**：
-    - 完整 `v5` 角色包导出 / 市场上传：**`6 + 1` 必选**（`idle` / `running` / `jumping` / `waving` / `waiting` / `failed` + `dragging`），`review` 可选；
+    - 完整 `v5` 角色包导出 / 市场上传：**`6 + 1` 必选**（`idle` / `running` / `poke` / `waving` / `waiting` / `failed` + `dragging`），`review` 可选；
     - 纯 `tomo-webm` 身体包本地导入：至少要求 `cover` + `states.idle` 存在。
 - `extras`：可选相对 `.webm` 路径数组（去重、上限 **16** 个），自动并入点击宠物与每 45–90s 空闲小动作轮换池，详情页可逐个试看。不改桌宠悬浮工具栏，不绑定独立语音或气泡台词。
 
@@ -94,7 +94,7 @@ my-webm-pet/
 - 推荐制作尺寸：`384×416` 或 `576×624`（`12:13` 比例，与标准帧 `192×208` 对齐）；
 - **推荐动作时长（仅作制作参考，非强校验；容器硬门槛仍为 `300ms–15_000ms`）**：
   - 常驻循环态：`idle` **4.5–6s**（适合配 2–3 个变体）、`running` **3–4s**（保持节拍稳定）、`waiting` **4–5s**、`dragging` **2.5–4s**（前 1s 内尽快进入悬空态）、`review` **4–5s**；
-  - 瞬时反应态：`jumping` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 优先级最高，过长会延后用户点击响应）；
+  - 瞬时反应态：`poke` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 优先级最高，过长会延后用户点击响应）；
   - 额外互动 `extra-*`：**3–6s**（仅在闲置或点击池中触发且可被立即打断，适合做小演出）。
 
 ---
@@ -102,9 +102,11 @@ my-webm-pet/
 ## 4. 状态分类与缺失回退规则
 
 ### 4.1 状态分类
+> `poke` 是 WebM 包内的状态键与文件名，对应事件映射契约与 PetDex 的 `jumping` 瞬时态：由回合完成、任务完成触发的正向反馈，以及点击与空闲小动作。
+
 
 - **基础态（循环）**：`idle` / `running` / `waiting` / `review`（可选）
-- **瞬时态（单次播完停末帧等主进程闹钟归位）**：`waving` / `jumping` / `failed` + 身体自带的 `extras[i]`（点击优先级 `1.5` / 空闲优先级 `0.5`）
+- **瞬时态（单次播完停末帧等主进程闹钟归位）**：`waving` / `poke` / `failed` + 身体自带的 `extras[i]`（点击优先级 `1.5` / 空闲优先级 `0.5`）
 - **拖拽态（循环）**：`dragging`（WebM 专用，取代 PetDex 的 `running-left` / `running-right`）
 
 ### 4.2 缺失状态回退链
@@ -117,6 +119,6 @@ my-webm-pet/
 | `running` | `running` → `idle` |
 | `waiting` | `waiting` → `idle` |
 | `dragging` | `dragging` → `running` → `idle` |
-| `jumping` | `jumping` → `waving` → `null`（无瞬时动作，不阻塞基础态切换） |
-| `waving` | `waving` → `jumping` → `null` |
+| `poke` | `poke` → `waving` → `null`（无瞬时动作，不阻塞基础态切换） |
+| `waving` | `waving` → `poke` → `null` |
 | `failed` | `failed` → `null`（不借用正向动作代替失败，依然播红框气泡 + 语音） |

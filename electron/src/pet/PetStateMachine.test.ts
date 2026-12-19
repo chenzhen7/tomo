@@ -360,6 +360,35 @@ describe("PetStateMachine", () => {
     expect(ended).toEqual(["idle", "idle"])
   })
 
+  it("WebM 身体：poke 承接语义态 jumping 的视频与时长", () => {
+    const { sm, ended } = setup()
+    sm.setBody({
+      kind: "webm",
+      coverUrl: "tomo-res://char/1/cover.webp",
+      states: {
+        idle: [{ url: "tomo-res://char/1/states/idle.webm", durationMs: 2000 }],
+        poke: [{ url: "tomo-res://char/1/states/poke.webm", durationMs: 2400 }],
+        waving: [{ url: "tomo-res://char/1/states/waving.webm", durationMs: 3200 }],
+      },
+      extras: [],
+      meta: { width: 384, height: 416, codec: "V_VP9" },
+    })
+
+    expect(sm.handleEvent("turn-complete")).toBe("jumping")
+    vi.advanceTimersByTime(2399)
+    expect(ended).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(ended).toEqual(["idle"])
+
+    expect(sm.handleClick()).toBe("waving")
+    vi.advanceTimersByTime(3200)
+    expect(sm.handleClick()).toBe("jumping")
+    vi.advanceTimersByTime(2399)
+    expect(ended).toEqual(["idle", "idle"])
+    vi.advanceTimersByTime(1)
+    expect(ended).toEqual(["idle", "idle", "idle"])
+  })
+
   it("残缺 WebM 包缺少 failed 时不借用正向动作，但基础态照常归位", () => {
     const { sm } = setup()
     sm.setBody({

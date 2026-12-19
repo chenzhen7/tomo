@@ -338,7 +338,7 @@ class I2VProviderTests(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 out = self.tmp / "veo.mp4"
                 res = i2v_providers.get_provider("veo").generate(
-                    i2v_providers.I2VRequest(prompt="jump", image_path=self.img_path, last_frame_path=self.img_path),
+                    i2v_providers.I2VRequest(prompt="poke", image_path=self.img_path, last_frame_path=self.img_path),
                     out,
                     poll_interval=0.0,
                 )
@@ -480,7 +480,7 @@ class I2VProviderTests(unittest.TestCase):
         (work / "bases").mkdir(parents=True)
         _make_transparent_sprite(work / "bases" / "dragging.png")
         _make_transparent_sprite(work / "bases" / "running-2.png")
-        for state in ("idle", "idle-2", "jumping", "jumping-2", "waving", "failed", "failed-2"):
+        for state in ("idle", "idle-2", "poke", "poke-2", "waving", "failed", "failed-2"):
             self.assertEqual(i2v.resolve_base_frame(state, self.img_path, work), self.img_path)
         self.assertEqual(i2v.resolve_base_frame("dragging", self.img_path, work), work / "bases" / "dragging.png")
         self.assertEqual(i2v.resolve_base_frame("running-2", self.img_path, work), work / "bases" / "running-2.png")

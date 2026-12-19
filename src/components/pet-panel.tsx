@@ -19,6 +19,7 @@ import {
   PET_STATE_ROWS,
   WEBM_ALL_STATES,
   WEBM_STATE_LABEL,
+  webmSemanticPetState,
   stateDurationMs,
   type PetState,
   type WebmState,
@@ -94,17 +95,20 @@ export function PetPanel({
       ? "transient"
       : WEBM_STATE_KIND[webmTarget]
     : PET_STATE_KIND[previewState]
+  const webmSemantic = webmBody && !isExtraActionKey(webmTarget) ? webmSemanticPetState(webmTarget) : null
   const activeDriving = webmBody
-    ? isExtraActionKey(webmTarget) || webmTarget === "dragging"
-      ? []
-      : eventsDriving(webmTarget as PetState)
+    ? webmSemantic
+      ? eventsDriving(webmSemantic)
+      : []
     : eventsDriving(previewState)
   const activeInteractions = webmBody
     ? webmTarget === "dragging"
       ? ["拖拽宠物"]
       : isExtraActionKey(webmTarget)
         ? ["点击宠物", "空闲小动作"]
-        : INTERACTION_DRIVERS[webmTarget as PetState]
+        : webmSemantic
+          ? INTERACTION_DRIVERS[webmSemantic]
+          : []
     : INTERACTION_DRIVERS[previewState]
   const activeFrames = PET_STATE_FRAME_MS[previewState].length
   const activeDuration = webmBody
