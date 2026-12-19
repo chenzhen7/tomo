@@ -114,7 +114,6 @@ class I2VProviderTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MINIMAX_API_KEY": "mm-key"}, clear=False):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 provider = i2v_providers.get_provider("minimax")
-                self.assertTrue(provider.supports_last_frame_for(None))
                 out = self.tmp / "out.mp4"
                 res = provider.generate(
                     i2v_providers.I2VRequest(prompt="idle", image_path=self.img_path, last_frame_path=self.img_path),
@@ -181,8 +180,6 @@ class I2VProviderTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-wan"}, clear=False):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 provider = i2v_providers.get_provider("wan")
-                self.assertTrue(provider.supports_last_frame_for(None))
-                self.assertFalse(provider.supports_last_frame_for("wan2.6-i2v"))
                 self.assertFalse(provider.supports_negative_prompt_for(None))
                 self.assertTrue(provider.supports_negative_prompt_for("wan2.6-i2v"))
                 self.assertTrue(provider.supports_negative_prompt_for("wan2.7-i2v-2026-04-25"))
@@ -448,34 +445,113 @@ class I2VProviderTests(unittest.TestCase):
             i2v_providers.PROVIDERS.pop("dummy-custom-test", None)
 
     def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
-        prompt = i2v.build_state_prompt("idle", "green")
+        action = "gently stretches arms and smiles at the viewer"
+        prompt = i2v.build_state_prompt("idle", action, "green")
         self.assertIn("chroma-key green (#00FF00)", prompt)
         self.assertIn("flat solid", prompt)
         self.assertIn("fixed tripod", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
+        self.assertIn("Start and end in the exact pose", prompt)
+        self.assertIn(action, prompt)
         lowered = prompt.lower()
         for phrase in ("zero scenery", "no zoom", "no pan", "shadowless", "avoid", "without", " no "):
             self.assertNotIn(phrase, lowered)
 
-        blue_prompt = i2v.build_state_prompt("idle", "blue")
+        blue_prompt = i2v.build_state_prompt("idle", action, "blue")
         self.assertIn("chroma-key blue (#0000FF)", blue_prompt)
         self.assertNotIn("green", blue_prompt)
         self.assertLessEqual(len(prompt), i2v_providers.get_provider("veo").max_prompt_chars)
 
-    def test_state_motion_hints_are_distinct_and_semantic(self) -> None:
-        hints = i2v.STATE_MOTION_HINTS
-        self.assertNotIn("jogging", hints["running"].lower())
-        self.assertIn("processing a task", hints["running"])
-        self.assertIn("prop", hints["running"])
+        failed_prompt = i2v.build_state_prompt("failed", "slumps down and sighs", "green", anchored=False)
+        self.assertIn("Start in the exact pose", failed_prompt)
+        self.assertNotIn("Start and end", failed_prompt)
+
+    def test_build_state_prompt_requires_action_text(self) -> None:
+        with self.assertRaises(ValueError):
+            i2v.build_state_prompt("idle", "   ", "green")
         self.assertNotIn("props", i2v.DEFAULT_NEGATIVE_PROMPT)
-        self.assertIn("Expectant waiting", hints["waiting"])
-        self.assertIn("approval or input", hints["waiting"])
-        self.assertIn("review", hints["review"].lower())
-        self.assertNotEqual(hints["waiting"], hints["idle"])
+
+    def test_state_family_and_base_frame_resolution(self) -> None:
+        self.assertEqual(i2v.state_family("idle-2"), "idle")
+        self.assertEqual(i2v.state_family("running-3"), "running")
+        self.assertEqual(i2v.state_family("extra-tea"), "extra-tea")
+        self.assertEqual(i2v.state_family("extra-tea-1"), "extra-tea")
+        work = self.tmp / "work"
+        (work / "bases").mkdir(parents=True)
+        _make_transparent_sprite(work / "bases" / "dragging.png")
+        _make_transparent_sprite(work / "bases" / "running-2.png")
+        for state in ("idle", "idle-2", "jumping", "jumping-2", "waving", "failed", "failed-2"):
+            self.assertEqual(i2v.resolve_base_frame(state, self.img_path, work), self.img_path)
+        self.assertEqual(i2v.resolve_base_frame("dragging", self.img_path, work), work / "bases" / "dragging.png")
+        self.assertEqual(i2v.resolve_base_frame("running-2", self.img_path, work), work / "bases" / "running-2.png")
+        with self.assertRaises(FileNotFoundError):
+            i2v.resolve_base_frame("running", self.img_path, work)
+        with self.assertRaises(FileNotFoundError):
+            i2v.resolve_base_frame("extra-tea", self.img_path, work)
+
+    def test_run_one_state_dry_run_uses_own_base_and_last_frame_rules(self) -> None:
+        work = self.tmp / "work"
+        bases = work / "bases"
+        bases.mkdir(parents=True)
+        _make_transparent_sprite(bases / "dragging.png")
+        prompts = {"dragging": "dangles and sways in the air", "failed": "slumps down sadly", "idle": "breathes"}
         provider = i2v_providers.get_provider("veo")
-        for state in webm_pet.WEBM_ALL_STATES:
-            prompt = i2v.build_state_prompt(state, "green")
-            self.assertLessEqual(len(prompt), provider.max_prompt_chars)
+        args = mock.Mock(
+            force=False,
+            skip_convert=False,
+            bg="green",
+            margin=0.08,
+            style_notes="",
+            model=None,
+            negative_prompt=i2v.DEFAULT_NEGATIVE_PROMPT,
+            dry_run=True,
+        )
+        dragging = i2v._run_one_state(
+            "dragging",
+            provider=provider,
+            canonical_base=self.img_path,
+            work_dir=work,
+            args=args,
+            custom_prompts=prompts,
+        )
+        self.assertTrue(dragging["loopFrame"])
+        self.assertEqual(dragging["baseFrame"], str(bases / "dragging.png"))
+        failed = i2v._run_one_state(
+            "failed",
+            provider=provider,
+            canonical_base=self.img_path,
+            work_dir=work,
+            args=args,
+            custom_prompts=prompts,
+        )
+        self.assertFalse(failed["loopFrame"])
+        self.assertEqual(failed["baseFrame"], str(self.img_path))
+        self.assertIn("Start in the exact pose", failed["prompt"])
+        with self.assertRaises(ValueError):
+            i2v._run_one_state(
+                "running",
+                provider=provider,
+                canonical_base=self.img_path,
+                work_dir=work,
+                args=args,
+                custom_prompts=prompts,
+            )
+
+    def test_sheet_composes_base_frames_with_action_text(self) -> None:
+        work = self.tmp / "sheet-work"
+        (work / "bases").mkdir(parents=True)
+        _make_transparent_sprite(work / "canonical-base.png")
+        _make_transparent_sprite(work / "bases" / "dragging.png")
+        (work / "prompts.json").write_text(
+            json.dumps({"idle": "calm breathing", "dragging": "dangles in the air"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        i2v.cmd_sheet(mock.Mock(work=str(work), base=None, prompt_file=None, out=None))
+        out = work / "bases" / "contact-sheet.png"
+        self.assertTrue(out.is_file())
+        with Image.open(out) as im:
+            self.assertGreater(im.width, 0)
+            self.assertGreater(im.height, 0)
 
     def test_clamp_negative_prompt_trims_at_comma_boundary(self) -> None:
         text = "alpha, beta, gamma, delta"

@@ -16,13 +16,17 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 - **Python 3.8+ 与 Pillow**：验证 `<py> -c "import PIL"`，缺失则 `<py> -m pip install Pillow`。
 - **ffmpeg（带 `libvpx-vp9`）**：验证 `ffmpeg -version`，缺失则提示用户安装并加入 `PATH`。
 
+## 全局规则
+
+- **禁止擅自重试**：生成过程中第一次失败或效果不合格（图片、视频）时，必须把失败的图或视频展示给用户；未经用户明确同意，禁止重新生成第二次或自动重抽，避免额度被额外扣减。
+
 ## 动作资产规格
 
 - 推荐输出尺寸：`384x416` 或 `576x624`（`12:13` 比例，24 FPS）。
 - 容器要求：`DocType=webm`、`CodecID=V_VP9`、`AlphaMode=1`（`yuva420p` 透明通道）、时长 `300ms–15000ms`、单文件 `<= 10MB`、`cover <= 5MB`，且全包 `.webm` 与 `cover` 宽高比误差 `<= 1%`。
 - 角色目录下 `pet.json`、封面与 `states/*.webm` 文件名一律全小写。
 - **推荐动作时长（仅作节奏参考，不作硬性约束）**：
-  - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（前 1s 内尽快进入悬空态）、`review` **4–5s**；
+  - **基础循环态**：`idle` **4.5–6s**（最耐看，适合配 2–3 个变体）、`running` **3–4s**（节拍稳不易飘移）、`waiting` **4–5s**、`dragging` **2.5–4s**（基准帧即悬空姿势，全程悬空晃动）、`review` **4–5s**；
   - **瞬时反应态**：`jumping` **1.5–2.5s**、`waving` **2–3s**、`failed` **2–3s**（简短干脆，其中 `failed` 播放期间会屏蔽点击交互，不宜过长）；
   - **额外互动 `extra-*`**：**3–6s**（低频触发且可被打断，可按表现需要适当放宽）；若所选模型最短档位为 `4s`（如 MiniMax / Veo），瞬时态直接按 `4s` 自然生成即可。
 
@@ -49,11 +53,11 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 选定逻辑（不静默替用户决定付费后端）：
 - 仅有 1 家已配置 Key → 告知默认模型后直接使用；
 - 有多家已配置 Key → 列出可用后端与默认档位，由用户指定一家（默认模型如需切换则加 `--model`）；
-- 一家都没有 → 列出 4 家的官方申请地址（由 `i2v.py check` 输出 `keyHint`）与环境变量设置命令，等待用户配置；若用户自带现成绿幕/透明视频，直接跳到步骤 5 转码压制即可。
+- 一家都没有 → 列出 4 家的官方申请地址（由 `i2v.py check` 输出 `keyHint`）与环境变量设置命令，等待用户配置；若用户自带现成绿幕/透明视频，直接跳到步骤 6 转码压制即可。
 
-### 2. 准备静态基准图（`canonical-base.png`）
+### 2. 准备静态基准图（`canonical-base.png`，即 `idle` 基准帧）
 
-需要一张主体完整、正微侧立姿、轮廓清晰的角色全身静态图，来源三选一：
+需要一张主体完整、正微侧立姿、轮廓清晰的角色全身静态图（同时作为其他动作基准帧的图像编辑源），来源三选一：
 1. **用户直接提供**（或 `make-character` 采集的 `references/` 立绘）；
 2. **使用当前 Agent 内置图像生成/编辑工具**，基于角色参考图生成全身 Q 版/桌宠基准静图；
 3. **使用内置 `vendor/image_gen.py`**（需 `OPENAI_API_KEY` / `OPENAI_BASE_URL`）：
@@ -69,9 +73,27 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
    ```
    国内或本地中转接口下载结果时需携带 `no_proxy='*' NO_PROXY='*'`。提示词只写外貌、服饰、构图与质感描述，避免出现具体作品、品牌、工作室或商标专有名词。
 
-### 3. 试跑 1 条 `idle` 动作并验货
+### 3. 设计动作并准备各状态基准帧
 
-确认基准静图满意后，先只跑 **`idle`** 一条动作验证画风、幅度与抠像边缘（单条试错成本最低）：
+先和用户确认本次要做的每个状态的设计，再生成图片：
+- **动作提示词**：每个状态一段动作描述（`idle` 也需设计），写入 `<work>/prompts.json`（键为状态名，值为动作描述）。
+- **基准帧姿势词**：需要独立基准帧的状态各写一段姿势描述（姿势与道具由 AI 自由设计，不限制道具），写入 `<work>/base-prompts/<state>.md`。
+
+基准帧归属：
+- `idle`、`jumping`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
+- 其余状态（`running`、`waiting`、`dragging`、`review`、`extra-*`）及其每个 `-N` 变体各自使用 `<work>/bases/<state>.png`。
+
+用户确认设计后，以 `canonical-base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行：
+
+```bash
+<py> <skill>/scripts/i2v.py sheet --work <work>
+```
+
+输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字）。把单张基准图和总览图展示给用户，确认一致后再进入视频生成。
+
+### 4. 试跑 1 条 `idle` 动作并验货
+
+确认基准静图/基准帧满意后，先只跑 **`idle`** 一条动作验证画风、幅度与抠像边缘（单条试错成本最低）：
 
 ```bash
 <py> <skill>/scripts/i2v.py generate \
@@ -81,10 +103,11 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 ```
 
 关键说明：
-- **自动纯色幕布**：脚本会自动把透明底静图按 `12:13` 安全边距（默认 `--margin 0.08`）铺在纯绿幕（`#00FF00`）画布上再发送给图生视频接口，避免透明通道被转成黑底导致开头闪黑。
+- **自动纯色幕布**：脚本会把每个状态自己的基准帧按 `12:13` 安全边距（默认 `--margin 0.08`）铺在纯绿幕（`#00FF00`）画布上再发送给图生视频接口，避免透明通道被转成黑底导致开头闪黑。
 - **绿发 / 绿衣角色防误抠**：角色主色含亮绿时加 `--bg blue`，前传底色与 `ffmpeg` 抠像/去溢色会自动统一切到纯蓝幕（`#0000FF`）。
+- **首尾帧锁定基准帧**：除 `failed` 仅传首帧外，所有动作首尾帧都等于自己的基准帧；`prompts.json` 缺某状态动作词或缺少 `bases/<state>.png` 时直接报错。
 - **先预览再批量**：`i2v.py generate` 不带 `--all` 与 `--states` 时只负责生成并转码 `<work>/states/idle.webm` 与 `<work>/cover.webp`。可用 `--dry-run` 先查看发给模型的提示词、负向词、画幅与首尾帧设置。
-- **正负向词隔离**：正向提示词只写肯定句（纯色背景、固定三脚架机位、主体居中完整）；负向词只通过 `--negative-prompt` 单独传入，仅发给支持负向字段的后端（Wan 2.6 / 2.7、可灵旧协议），绝不拼进正向提示词，超长时按逗号词条截断；正向提示词默认上限 1500 字符，超限会报错提示精简 `--prompt-file` / `--style-notes`。负向词只约束背景、镜头与画面伪影，不限制角色手持的小型道具（`running` 允许键盘、平板、工具等工作道具）。
+- **正负向词隔离**：正向提示词只写肯定句（纯色背景、固定三脚架机位、主体居中完整）；负向词只通过 `--negative-prompt` 单独传入，仅发给支持负向字段的后端（Wan 2.6 / 2.7、可灵旧协议），绝不拼进正向提示词，超长时按逗号词条截断；正向提示词默认上限 1500 字符，超限会报错提示精简 `prompts.json` / `--style-notes`。不限制角色手持道具。
 
 将生成的 `<work>/cover.webp` 与 `<work>/states/idle.webm` 展示或告知用户路径供确认。如需微调抠像边缘，可直接复用已有 `<work>/raw/idle.mp4` 重压，不必重调视频 API：
 
@@ -94,9 +117,9 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
   --bg green --similarity 0.16 --blend 0.05 --crop-12x13
 ```
 
-### 4. 补齐剩余 6 + 1 核心动作（与可选额外动作）
+### 5. 补齐剩余 6 + 1 核心动作（与可选额外动作）
 
-用户确认 `idle` 合格后，加 `--all` 批量生成并转码剩余核心动作（已成功的动作自动跳过）：
+用户确认 `idle` 合格后，加 `--all` 批量生成并转码剩余核心动作（已成功的动作自动跳过；`running` / `waiting` / `dragging` 需已按步骤 3 生成对应 `bases/<state>.png` 并写入 `prompts.json`）：
 
 ```bash
 <py> <skill>/scripts/i2v.py generate \
@@ -106,17 +129,17 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
   --all
 ```
 
-单条动作重抽或新增可选动作（`review` / `extra-*.webm`）：
+经用户确认后重抽单条动作，或新增可选动作（`review` / `extra-*.webm`）：
 
 ```bash
-# 重抽某一失败或不够满意的动作
+# 经用户确认后重抽某一失败或不够满意的动作
 <py> <skill>/scripts/i2v.py generate \
   --base <work>/canonical-base.png \
   --work <work> \
   --provider <后端ID> \
   --states jumping --force
 
-# 生成额外互动动作（如喝茶 extra-tea）
+# 生成额外互动动作（如喝茶 extra-tea；先按步骤 3 设计并生成 bases/extra-tea.png）
 <py> <skill>/scripts/i2v.py generate \
   --base <work>/canonical-base.png \
   --work <work> \
@@ -131,7 +154,7 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 <py> <skill>/scripts/webm_pet.py convert --input <clip.mp4> --out <work>/states/<state>.webm --width 384 --height 416 --fps 24
 ```
 
-### 5. 校验并落盘进角色目录
+### 6. 校验并落盘进角色目录
 
 ```bash
 <py> <skill>/scripts/webm_pet.py package \
@@ -164,7 +187,6 @@ class MyVendorI2VProvider(I2VProvider):
     default_model = "current-flagship-model"   # 当前旗舰，可用 --model 覆盖
     default_duration = 5
     default_resolution = "720P"
-    supports_last_frame = True
 
     def submit(self, req: I2VRequest, base_url: str) -> str:
         ...  # 返回 task_id
@@ -173,6 +195,6 @@ class MyVendorI2VProvider(I2VProvider):
         ...  # 返回 (state, video_ref, err)，state ∈ {"pending", "succeeded", "failed"}
 ```
 
-- 若不同模型走不同协议，再覆盖 `poll_once_for(task_id, base_url, model)` / `supports_last_frame_for(model)`；如下载需二次鉴权再覆盖 `resolve_download(ref, base_url)`。
+- 若不同模型走不同协议，再覆盖 `poll_once_for(task_id, base_url, model)` / `supports_negative_prompt_for(model)`；如下载需二次鉴权再覆盖 `resolve_download(ref, base_url)`。
 - 轮询超时、网络瞬时抖动重试、代理读取与原子下载均由基类统一处理。
 - `i2v.py check` 会输出 `providersDir`、`pluginErrors`（插件加载失败原因）与每个后端的 `pluginFile`，接入后先运行 check 确认插件已加载。

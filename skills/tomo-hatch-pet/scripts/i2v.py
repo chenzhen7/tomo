@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
 """i2v.py — tomo-webm 图生视频编排工具（默认先试跑 idle 验货，确认后批量生成剩余 6 态）。
 
+动作提示词读取 <work>/prompts.json；各状态首尾帧锁定自己的基准帧
+（idle/jumping/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
+
 用法：
   # 1. 检查本机可用图生视频后端与环境变量
   <py> <skill>/scripts/i2v.py check
 
-  # 2. 先试跑 1 条 idle 动作（自动垫纯绿幕 + 抠像转码为 states/idle.webm）
+  # 2. 把基准帧拼成总览对照图给用户确认
+  <py> <skill>/scripts/i2v.py sheet --work <work>
+
+  # 3. 先试跑 1 条 idle 动作（自动垫纯绿幕 + 抠像转码为 states/idle.webm）
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax
 
-  # 3. 确认 idle 满意后，补齐剩余 6 个核心动作（已成功的自动跳过）
+  # 4. 确认 idle 满意后，补齐剩余 6 个核心动作（已成功的自动跳过）
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --all
 
-  # 4. 单个动作重抽
+  # 5. 经用户确认后重抽单个动作
   <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --states jumping --force
 """
 
@@ -25,7 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Tuple
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
@@ -67,72 +73,56 @@ DEFAULT_NEGATIVE_PROMPT = (
     "style change, distortion, deformed limbs"
 )
 
-# 循环态优先使用首尾帧闭环；瞬时态以动作幅度为主，默认单首帧起步
-LOOP_STATES = frozenset({"idle", "running", "waiting", "dragging", "review"})
+# idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png
+SHARED_BASE_STATES = frozenset({"idle", "jumping", "waving", "failed"})
+# failed 按设计不传末帧（起始帧为 canonical-base，动作停在下沉姿势）
+FIRST_FRAME_ONLY_STATES = frozenset({"failed"})
 
-STATE_MOTION_HINTS: Dict[str, str] = {
-    "idle": (
-        "Calm resting idle loop: stands softly in place with gentle breathing, slow natural blinks, "
-        "tiny head bob, and slight hair or clothing sway, keeping a relaxed neutral expression and "
-        "returning smoothly to the exact starting pose."
-    ),
-    "running": (
-        "Working loop: actively processing a task with focused energy, holding and operating a small prop such as "
-        "a keyboard, tablet, or hand tool in front of the body, hands moving rapidly in typing, tapping, or "
-        "scribbling motions, brows knitting in concentration, eyes scanning left and right, purposeful shoulders "
-        "and head bobbing, and a quick satisfied nod before returning to the starting pose."
-    ),
-    "jumping": (
-        "Playful jump loop: brief anticipation crouch, energetic hop upward into the air with lifted arms and "
-        "bent knees, a cheerful airborne peak, then a soft landing back at the starting stance and baseline."
-    ),
-    "waving": (
-        "Friendly greeting loop: bright warm smile, raises one hand high beside the head and waves it side to "
-        "side two or three times with a cheerful small bounce, then lowers the hand back to the starting pose."
-    ),
-    "waiting": (
-        "Expectant waiting loop: leans slightly forward toward the viewer with raised brows and wide hopeful eyes, "
-        "hands clasped in front or one hand raised palm-up asking for a reply, shifting weight side to side with "
-        "a tiny impatient foot tap and curious head tilt, clearly waiting for the user's approval or input."
-    ),
-    "failed": (
-        "Deflated failure loop: shoulders slump, head drops forward, arms hang limp, and the body sinks lower, "
-        "with sad downcast or squeezed-shut eyes, a small defeated head shake, and a slow heavy sigh, settling "
-        "at the lower slumped pose."
-    ),
-    "dragging": (
-        "Dangling drag loop: lifted up in mid-air as if held by the collar or shoulders, arms and legs hanging "
-        "loosely and swaying with the lift, tiny kicking or gentle swinging motion, body angled slightly while "
-        "dangling in place."
-    ),
-    "review": (
-        "Focused review loop: leans in slightly and tilts the head to one side while carefully inspecting the "
-        "result, eyes narrowing with a thoughtful satisfied look, one hand raised to the chin or paw lifted in "
-        "thought, slow blink, and a small approving nod."
-    ),
-}
+
+def state_family(state: str) -> str:
+    """状态名去掉 -N 变体后缀（extra-* 仍按各自文件名独立取基准帧）。"""
+    name, sep, suffix = state.rpartition("-")
+    if sep and suffix.isdigit():
+        return name
+    return state
+
+
+def resolve_base_frame(state: str, canonical_base: Path, work_dir: Path) -> Path:
+    if state_family(state) in SHARED_BASE_STATES:
+        return canonical_base
+    path = work_dir / "bases" / f"{state}.png"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"[{state}] 缺少专用基准帧 {path}；请先按 SKILL 步骤 3 设计并生成该动作的基准帧"
+        )
+    return path
 
 
 def build_state_prompt(
     state: str,
+    action: str,
     bg: str,
-    custom_prompts: Optional[Dict[str, str]] = None,
     extra_style: str = "",
+    *,
+    anchored: bool = True,
 ) -> str:
-    if custom_prompts and state in custom_prompts:
-        action = custom_prompts[state].strip()
-    elif state in STATE_MOTION_HINTS:
-        action = STATE_MOTION_HINTS[state]
-    else:
-        readable = state.replace("extra-", "").replace("-", " ")
-        action = f"Expressive cute desktop mascot gesture performing {readable}, staying centered in place."
-
+    cleaned = (action or "").strip()
+    if not cleaned:
+        raise ValueError(f"[{state}] 缺少动作提示词；请先按 SKILL 步骤 3 设计并写入 prompts.json")
+    if cleaned[-1] not in ".!?。！？":
+        cleaned += "."
     bg_text = BG_DESC[bg]
+    frame_rule = (
+        "Start and end in the exact pose and framing of the input image, with the action happening in between."
+        if anchored
+        else "Start in the exact pose and framing of the input image."
+    )
     parts = [
-        f"Animate the exact character from the input image with one desktop-pet action: {action}",
+        f"Animate the exact character from the input image with one desktop-pet action: {cleaned}",
         f"Keep the entire background the same flat solid {bg_text} color as the input image, filling the whole frame edge to edge, evenly lit and smooth in every frame.",
         "Keep the character centered and fully visible with clean margins, maintaining the same proportions, outfit, and art style from the first frame to the last frame.",
         "Keep the camera locked on a fixed tripod, with constant framing, angle, and subject scale from the first frame to the last frame.",
+        frame_rule,
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())
@@ -290,13 +280,15 @@ def cmd_check(_args: argparse.Namespace) -> None:
     )
 
 
-def _load_custom_prompts(path_str: Optional[str]) -> Dict[str, str]:
-    if not path_str:
+def _load_custom_prompts(path: Optional[Path]) -> Dict[str, str]:
+    if path is None:
         return {}
-    p = Path(path_str)
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"找不到动作提示词文件：{p}；请先按 SKILL 步骤 3 写入各状态动作描述")
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"--prompt-file 顶层必须是 JSON 对象：{p}")
+        raise ValueError(f"动作提示词文件顶层必须是 JSON 对象：{p}")
     return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v.strip()}
 
 
@@ -304,7 +296,7 @@ def _run_one_state(
     state: str,
     *,
     provider: I2VProvider,
-    canvas_path: Path,
+    canonical_base: Path,
     work_dir: Path,
     args: argparse.Namespace,
     custom_prompts: Dict[str, str],
@@ -318,12 +310,19 @@ def _run_one_state(
         if not args.skip_convert and out_webm.is_file():
             return {"state": state, "status": "skipped", "webm": str(out_webm)}
 
-    prompt = build_state_prompt(state, args.bg, custom_prompts=custom_prompts, extra_style=args.style_notes)
+    action = custom_prompts.get(state, "")
+    if not action.strip():
+        raise ValueError(
+            f"[{state}] 缺少动作提示词；请先按 SKILL 步骤 3 设计并写入 {work_dir / 'prompts.json'}"
+        )
+    base_image = resolve_base_frame(state, canonical_base, work_dir)
+    anchored = state_family(state) not in FIRST_FRAME_ONLY_STATES
+    prompt = build_state_prompt(state, action, args.bg, args.style_notes, anchored=anchored)
     max_prompt_chars = getattr(provider, "max_prompt_chars", 1500)
     if len(prompt) > max_prompt_chars:
         raise ValueError(
             f"[{state}] 正向提示词过长（{len(prompt)} 字符 > 上限 {max_prompt_chars}）。"
-            "请精简 --prompt-file / --style-notes；负向约束请通过 --negative-prompt 传入。"
+            "请精简 prompts.json / --style-notes；负向约束请通过 --negative-prompt 传入。"
         )
     supports_negative = provider.supports_negative_prompt_for(args.model)
     negative_prompt = ""
@@ -332,18 +331,17 @@ def _run_one_state(
             args.negative_prompt,
             getattr(provider, "max_negative_prompt_chars", 500),
         )
-    use_last_frame = (
-        not args.no_loop_frame
-        and provider.supports_last_frame_for(args.model)
-        and state in LOOP_STATES
-    )
+    canvas_aspect = provider.preferred_canvas_aspect
+    canvas_path = work_dir / "raw" / "canvas" / f"{state}-{canvas_aspect.replace(':', 'x')}-{args.bg}.png"
     if args.dry_run:
         return {
             "state": state,
             "status": "dry_run",
             "provider": provider.id,
             "model": args.model or provider.default_model,
-            "loopFrame": use_last_frame,
+            "baseFrame": str(base_image),
+            "loopFrame": anchored,
+            "canvas": str(canvas_path),
             "prompt": prompt,
             "negativePrompt": negative_prompt or None,
             "supportsNegativePrompt": supports_negative,
@@ -353,10 +351,17 @@ def _run_one_state(
 
     generated_now = False
     if args.force or not raw_mp4.is_file():
+        prepare_i2v_canvas(
+            base_image,
+            canvas_path,
+            bg=args.bg,
+            margin=args.margin,
+            target_aspect=canvas_aspect,
+        )
         req = I2VRequest(
             prompt=prompt,
             image_path=canvas_path,
-            last_frame_path=canvas_path if use_last_frame else None,
+            last_frame_path=canvas_path if anchored else None,
             negative_prompt=negative_prompt,
             duration=args.duration,
             resolution=args.resolution,
@@ -413,7 +418,8 @@ def cmd_generate(args: argparse.Namespace) -> None:
     work_dir = Path(args.work)
     work_dir.mkdir(parents=True, exist_ok=True)
     provider = resolve_provider(args.provider)
-    custom_prompts = _load_custom_prompts(args.prompt_file)
+    prompt_path = Path(args.prompt_file) if args.prompt_file else work_dir / "prompts.json"
+    custom_prompts = _load_custom_prompts(prompt_path)
     targets, mode = select_target_states(
         states_arg=args.states,
         run_all=args.all,
@@ -434,16 +440,6 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 )
             )
 
-    canvas_aspect = provider.preferred_canvas_aspect
-    canvas_path = work_dir / f"i2v-input-{canvas_aspect.replace(':', 'x')}-{args.bg}.png"
-    cw, ch = prepare_i2v_canvas(
-        base_path,
-        canvas_path,
-        bg=args.bg,
-        margin=args.margin,
-        target_aspect=canvas_aspect,
-    )
-
     workers = max(1, min(int(args.concurrency), len(targets)))
     results: List[Dict[str, object]] = []
     if workers == 1 or args.dry_run:
@@ -452,7 +448,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 _run_one_state(
                     st,
                     provider=provider,
-                    canvas_path=canvas_path,
+                    canonical_base=base_path,
                     work_dir=work_dir,
                     args=args,
                     custom_prompts=custom_prompts,
@@ -465,7 +461,7 @@ def cmd_generate(args: argparse.Namespace) -> None:
                     _run_one_state,
                     st,
                     provider=provider,
-                    canvas_path=canvas_path,
+                    canonical_base=base_path,
                     work_dir=work_dir,
                     args=args,
                     custom_prompts=custom_prompts,
@@ -492,16 +488,132 @@ def cmd_generate(args: argparse.Namespace) -> None:
         "provider": provider.id,
         "model": args.model or provider.default_model,
         "bg": args.bg,
-        "canvas": {"path": str(canvas_path), "width": cw, "height": ch, "aspect": canvas_aspect},
+        "base": str(base_path),
         "cover": str(cover_path),
         "results": results,
     }
     if mode in ("idle_preview", "idle_ready") and not args.dry_run:
         summary["nextStep"] = (
             f"请先检查 {work_dir / 'states' / 'idle.webm'} 与 {cover_path} 效果；"
-            f"确认满意后加 --all 继续补全剩余 6 个核心动作，重抽请加 --force。"
+            f"确认满意后加 --all 继续补全剩余 6 个核心动作；重抽前须先征得用户同意再加 --force。"
         )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+_SHEET_FONT_CANDIDATES = (
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+)
+
+
+def _sheet_font(size: int):
+    for candidate in _SHEET_FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(candidate, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> List[str]:
+    lines: List[str] = []
+    for paragraph in text.splitlines() or [""]:
+        current = ""
+        for ch in paragraph:
+            trial = current + ch
+            if current and draw.textlength(trial, font=font) > max_width:
+                lines.append(current.rstrip())
+                current = "" if ch == " " else ch
+            else:
+                current = trial
+        lines.append(current.rstrip())
+    return lines
+
+
+def cmd_sheet(args: argparse.Namespace) -> None:
+    """把所有基准帧（canonical-base + bases/*.png）拼成带状态与动作设计的总览对照图。"""
+    work_dir = Path(args.work)
+    base_path = Path(args.base) if args.base else work_dir / "canonical-base.png"
+    if not base_path.is_file():
+        raise FileNotFoundError(f"找不到基准静图：{base_path}")
+    if args.prompt_file:
+        prompt_path = Path(args.prompt_file)
+        if not prompt_path.is_file():
+            raise FileNotFoundError(f"找不到动作提示词文件：{prompt_path}")
+        prompts = _load_custom_prompts(prompt_path)
+    else:
+        default_prompt = work_dir / "prompts.json"
+        prompts = _load_custom_prompts(default_prompt) if default_prompt.is_file() else {}
+
+    entries: List[Tuple[str, str, Path]] = [("idle", "canonical-base.png", base_path)]
+    bases_dir = work_dir / "bases"
+    if bases_dir.is_dir():
+        for p in sorted(bases_dir.glob("*.png")):
+            if p.name != "contact-sheet.png":
+                entries.append((p.stem, p.name, p))
+
+    columns = 4
+    col_w, img_h, pad = 260, 280, 10
+    label_font = _sheet_font(16)
+    body_font = _sheet_font(12)
+    line_h = 16
+    max_body_lines = 14
+    probe = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+
+    tiles = []
+    for state, name, path in entries:
+        action = prompts.get(state, "").strip()
+        lines = _wrap_text(probe, action, body_font, col_w - 2 * pad) if action else ["（未写入动作设计）"]
+        if len(lines) > max_body_lines:
+            lines = lines[:max_body_lines]
+            lines[-1] = lines[-1].rstrip() + "…"
+        tile_h = pad + img_h + 26 + len(lines) * line_h + pad
+        tiles.append((state, name, path, lines, tile_h))
+
+    rows = [tiles[i : i + columns] for i in range(0, len(tiles), columns)]
+    sheet_w = columns * col_w
+    sheet_h = sum(max(t[4] for t in row) for row in rows)
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
+    draw = ImageDraw.Draw(sheet)
+
+    y = 0
+    for row in rows:
+        row_h = max(t[4] for t in row)
+        for idx, (state, name, path, lines, _tile_h) in enumerate(row):
+            x = idx * col_w
+            draw.rectangle((x + pad, y + pad, x + col_w - pad, y + pad + img_h), fill=(242, 242, 242), outline=(200, 200, 200))
+            with Image.open(path) as src:
+                rgba = src.convert("RGBA")
+                rgba.thumbnail((col_w - 2 * pad, img_h - 2 * pad), Image.Resampling.LANCZOS)
+                ox = x + (col_w - rgba.width) // 2
+                oy = y + pad + (img_h - 2 * pad - rgba.height) // 2
+                sheet.paste(rgba, (ox, oy), rgba)
+            label = state if state == Path(name).stem else f"{state}  ({name})"
+            draw.text((x + pad, y + pad + img_h + 6), label, fill=(20, 20, 20), font=label_font)
+            ty = y + pad + img_h + 26
+            for line in lines:
+                draw.text((x + pad, ty), line, fill=(70, 70, 70), font=body_font)
+                ty += line_h
+        y += row_h
+
+    out_path = Path(args.out) if args.out else work_dir / "bases" / "contact-sheet.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, format="PNG")
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "out": str(out_path),
+                "width": sheet_w,
+                "height": sheet_h,
+                "states": [t[0] for t in tiles],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 def main() -> None:
@@ -509,6 +621,12 @@ def main() -> None:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("check", help="检测已配置的图生视频后端与代理状态")
+
+    p_sheet = sub.add_parser("sheet", help="把各状态基准帧拼成带动作设计的总览对照图")
+    p_sheet.add_argument("--work", required=True, help="工作目录（默认读取 <work>/canonical-base.png 与 <work>/bases/*.png）")
+    p_sheet.add_argument("--base", default=None, help="canonical-base.png 路径（默认 <work>/canonical-base.png）")
+    p_sheet.add_argument("--prompt-file", default=None, help="动作提示词 JSON（默认 <work>/prompts.json）")
+    p_sheet.add_argument("--out", default=None, help="总览图输出路径（默认 <work>/bases/contact-sheet.png）")
 
     p_gen = sub.add_parser("generate", help="从静图锚点生成动作视频并压制透明 WebM")
     p_gen.add_argument("--base", required=True, help="静态基准立绘路径")
@@ -522,15 +640,14 @@ def main() -> None:
     p_gen.add_argument("--margin", type=float, default=0.08, help="动作安全留白比例")
     p_gen.add_argument("--states", default=None, help="显式指定动作列表（逗号或空格分隔）")
     p_gen.add_argument("--all", action="store_true", help="生成全部 6+1 核心动作（跳过已存在项）")
-    p_gen.add_argument("--force", action="store_true", help="强制重抽指定动作，不复用已有 raw/webm")
-    p_gen.add_argument("--prompt-file", default=None, help="自定义各动作描述的 JSON 文件")
+    p_gen.add_argument("--force", action="store_true", help="经用户确认后强制重抽指定动作，不复用已有 raw/webm")
+    p_gen.add_argument("--prompt-file", default=None, help="各状态动作提示词 JSON（默认 <work>/prompts.json）")
     p_gen.add_argument("--style-notes", default="", help="附加画风或动作细节描述")
     p_gen.add_argument(
         "--negative-prompt",
         default=DEFAULT_NEGATIVE_PROMPT,
         help="负向提示词（仅传给支持负向字段的后端，不拼入正向提示词；超长时按词条截断）",
     )
-    p_gen.add_argument("--no-loop-frame", action="store_true", help="关闭循环态首尾同图闭环")
     p_gen.add_argument("--concurrency", type=int, default=3, help="批量生成并发数")
     p_gen.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
     p_gen.add_argument("--timeout", type=float, default=DEFAULT_POLL_TIMEOUT)
@@ -548,6 +665,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.cmd == "check":
         cmd_check(args)
+    elif args.cmd == "sheet":
+        cmd_sheet(args)
     elif args.cmd == "generate":
         cmd_generate(args)
 
