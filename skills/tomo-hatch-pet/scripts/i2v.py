@@ -56,44 +56,58 @@ BG_RGB: Dict[str, Tuple[int, int, int]] = {
 }
 
 BG_DESC: Dict[str, str] = {
-    "green": "solid flat pure chroma-key green (#00FF00) studio backdrop",
-    "blue": "solid flat pure chroma-key blue (#0000FF) studio backdrop",
+    "green": "chroma-key green (#00FF00)",
+    "blue": "chroma-key blue (#0000FF)",
 }
+
+DEFAULT_NEGATIVE_PROMPT = (
+    "background scenery, environment, props, floor, ground, horizon, shadow, gradient, "
+    "lighting variation, texture, particles, text, watermark, logo, extra characters, "
+    "cropped, out of frame, zoom, pan, tilt, camera movement, camera shake, dolly, "
+    "style change, distortion, deformed limbs"
+)
 
 # 循环态优先使用首尾帧闭环；瞬时态以动作幅度为主，默认单首帧起步
 LOOP_STATES = frozenset({"idle", "running", "waiting", "dragging", "review"})
 
 STATE_MOTION_HINTS: Dict[str, str] = {
     "idle": (
-        "Calm subtle breathing motion, gentle eye blink, slight hair or clothing sway, "
-        "standing comfortably in place and returning smoothly to the exact starting pose."
+        "Calm resting idle loop: stands softly in place with gentle breathing, slow natural blinks, "
+        "tiny head bob, and slight hair or clothing sway, keeping a relaxed neutral expression and "
+        "returning smoothly to the exact starting pose."
     ),
     "running": (
-        "Energetic continuous running or brisk jogging cycle in place facing forward-right, "
-        "rhythmic arm swing and bouncy steps in a clean seamless loop."
+        "Working loop: actively processing a task in place with focused narrowed eyes scanning left and right, "
+        "brows knitting in concentration, hands raised and tapping as if typing or working, quick purposeful "
+        "head nods, and a lively focused bounce."
     ),
     "jumping": (
-        "Playful cheerful small jump upward with bent knees and lifted arms, then landing softly "
-        "back at the standing baseline inside the frame."
+        "Playful jump loop: brief anticipation crouch, energetic hop upward into the air with lifted arms and "
+        "bent knees, a cheerful airborne peak, then a soft landing back at the starting stance and baseline."
     ),
     "waving": (
-        "Friendly warm smile while raising one hand to wave toward the viewer gently, "
-        "keeping the rest of the body steady."
+        "Friendly greeting loop: bright warm smile, raises one hand high beside the head and waves it side to "
+        "side two or three times with a cheerful small bounce, then lowers the hand back to the starting pose."
     ),
     "waiting": (
-        "Patient attentive idle pose, slight curious head tilt, gentle breathing and hand fidget "
-        "waiting politely in place."
+        "Expectant waiting loop: leans slightly forward toward the viewer with raised brows and wide hopeful eyes, "
+        "hands clasped in front or one hand raised palm-up asking for a reply, shifting weight side to side with "
+        "a tiny impatient foot tap and curious head tilt, clearly waiting for the user's approval or input."
     ),
     "failed": (
-        "Cute flustered or disappointed reaction: drooping shoulders, slight shake of head and worried expression, "
-        "staying centered."
+        "Deflated failure loop: shoulders slump, head drops forward, arms hang limp, and the body sinks lower, "
+        "with sad downcast or squeezed-shut eyes, a small defeated head shake, and a slow heavy sigh, settling "
+        "at the lower slumped pose."
     ),
     "dragging": (
-        "Suspended in mid-air as if gently held up by the collar/shoulders, legs dangling softly and "
-        "tiny kicking sway in place."
+        "Dangling drag loop: lifted up in mid-air as if held by the collar or shoulders, arms and legs hanging "
+        "loosely and swaying with the lift, tiny kicking or gentle swinging motion, body angled slightly while "
+        "dangling in place."
     ),
     "review": (
-        "Focused thoughtful posture as if inspecting something carefully, subtle nod and observant gaze."
+        "Focused review loop: leans in slightly and tilts the head to one side while carefully inspecting the "
+        "result, eyes narrowing with a thoughtful satisfied look, one hand raised to the chin or paw lifted in "
+        "thought, slow blink, and a small approving nod."
     ),
 }
 
@@ -114,13 +128,28 @@ def build_state_prompt(
 
     bg_text = BG_DESC[bg]
     parts = [
-        f"Animate the exact character from the input image performing a single desktop-pet action: {action}",
-        f"Background rule: keep the entire background a uniform, unlit, shadowless {bg_text} with zero scenery, floor shadows, gradients, particles, props, or text.",
-        "Camera rule: static locked camera, no zoom, no pan, full character remains cleanly inside the frame margins with consistent design and proportions.",
+        f"Animate the exact character from the input image with one desktop-pet action: {action}",
+        f"Keep the entire background the same flat solid {bg_text} color as the input image, filling the whole frame edge to edge, evenly lit and smooth in every frame.",
+        "Keep the character centered and fully visible with clean margins, maintaining the same proportions, outfit, and art style from the first frame to the last frame.",
+        "Keep the camera locked on a fixed tripod, with constant framing, angle, and subject scale from the first frame to the last frame.",
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())
     return " ".join(parts)
+
+
+def clamp_negative_prompt(text: str, limit: int) -> str:
+    """负向词上限保护：仅按逗号边界截断尾部分词，绝不把负向词拼入正向提示词。"""
+    cleaned = " ".join(text.split()).strip()
+    if limit <= 0 or len(cleaned) <= limit:
+        return cleaned
+    cut = cleaned[:limit]
+    comma = cut.rfind(",")
+    if comma > 0:
+        cut = cut[:comma]
+    cut = cut.strip().rstrip(",")
+    print(f"[i2v] 负向提示词超过 {limit} 字符，已截断为最后一个完整词条（{len(cut)} 字符）", file=sys.stderr)
+    return cut
 
 
 def prepare_i2v_canvas(
@@ -289,6 +318,19 @@ def _run_one_state(
             return {"state": state, "status": "skipped", "webm": str(out_webm)}
 
     prompt = build_state_prompt(state, args.bg, custom_prompts=custom_prompts, extra_style=args.style_notes)
+    max_prompt_chars = getattr(provider, "max_prompt_chars", 1500)
+    if len(prompt) > max_prompt_chars:
+        raise ValueError(
+            f"[{state}] 正向提示词过长（{len(prompt)} 字符 > 上限 {max_prompt_chars}）。"
+            "请精简 --prompt-file / --style-notes；负向约束请通过 --negative-prompt 传入。"
+        )
+    supports_negative = provider.supports_negative_prompt_for(args.model)
+    negative_prompt = ""
+    if supports_negative:
+        negative_prompt = clamp_negative_prompt(
+            args.negative_prompt,
+            getattr(provider, "max_negative_prompt_chars", 500),
+        )
     use_last_frame = (
         not args.no_loop_frame
         and provider.supports_last_frame_for(args.model)
@@ -302,6 +344,8 @@ def _run_one_state(
             "model": args.model or provider.default_model,
             "loopFrame": use_last_frame,
             "prompt": prompt,
+            "negativePrompt": negative_prompt or None,
+            "supportsNegativePrompt": supports_negative,
             "raw": str(raw_mp4),
             "webm": str(out_webm),
         }
@@ -312,7 +356,7 @@ def _run_one_state(
             prompt=prompt,
             image_path=canvas_path,
             last_frame_path=canvas_path if use_last_frame else None,
-            negative_prompt=args.negative_prompt,
+            negative_prompt=negative_prompt,
             duration=args.duration,
             resolution=args.resolution,
             model=args.model,
@@ -480,7 +524,11 @@ def main() -> None:
     p_gen.add_argument("--force", action="store_true", help="强制重抽指定动作，不复用已有 raw/webm")
     p_gen.add_argument("--prompt-file", default=None, help="自定义各动作描述的 JSON 文件")
     p_gen.add_argument("--style-notes", default="", help="附加画风或动作细节描述")
-    p_gen.add_argument("--negative-prompt", default="background scenery, shadow on floor, text, watermark, multiple characters, cropped body")
+    p_gen.add_argument(
+        "--negative-prompt",
+        default=DEFAULT_NEGATIVE_PROMPT,
+        help="负向提示词（仅传给支持负向字段的后端，不拼入正向提示词；超长时按词条截断）",
+    )
     p_gen.add_argument("--no-loop-frame", action="store_true", help="关闭循环态首尾同图闭环")
     p_gen.add_argument("--concurrency", type=int, default=3, help="批量生成并发数")
     p_gen.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)

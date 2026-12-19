@@ -261,6 +261,9 @@ class I2VProvider(ABC):
     default_resolution: str = "720P"
     preferred_canvas_aspect: str = "12:13"  # 若后端只支持特定画幅（如 9:16），覆盖此值
     supports_last_frame: bool = False
+    supports_negative_prompt: bool = False
+    max_prompt_chars: int = 1500
+    max_negative_prompt_chars: int = 500
     key_hint: str = ""
     notes: str = ""
 
@@ -283,6 +286,9 @@ class I2VProvider(ABC):
     def supports_last_frame_for(self, model: Optional[str] = None) -> bool:
         return self.supports_last_frame
 
+    def supports_negative_prompt_for(self, model: Optional[str] = None) -> bool:
+        return self.supports_negative_prompt
+
     def missing_env(self) -> List[str]:
         return [k for k in self.env_keys if not os.environ.get(k, "").strip()]
 
@@ -303,6 +309,7 @@ class I2VProvider(ABC):
             "defaultDuration": self.default_duration,
             "defaultResolution": self.default_resolution,
             "supportsLastFrame": self.supports_last_frame,
+            "supportsNegativePrompt": self.supports_negative_prompt_for(self.default_model),
             "keyHint": self.key_hint,
             "notes": self.notes,
         }
@@ -619,18 +626,30 @@ class WanI2VProvider(I2VProvider):
             return True
         return "kf2v" in resolved.lower()
 
-    def _build_media_input(self, req: I2VRequest) -> Dict[str, Any]:
+    def supports_negative_prompt_for(self, model: Optional[str] = None) -> bool:
+        # wan2.7 支持 negative_prompt；wan2.6 系列旧协议支持；wan3.0 与更早的 2.2/2.5 无该字段
+        resolved = (model or self.default_model).strip().lower()
+        if resolved.startswith("wan2.7"):
+            return True
+        if self._uses_media_protocol(resolved):
+            return False
+        return resolved.startswith("wan2.6")
+
+    def _build_media_input(self, req: I2VRequest, model: str) -> Dict[str, Any]:
         _, _, data_uri = encode_image_base64(req.image_path)
         media: List[Dict[str, Any]] = [{"type": "first_frame", "url": data_uri}]
         if req.last_frame_path:
             _, _, last_uri = encode_image_base64(req.last_frame_path)
             media.append({"type": "last_frame", "url": last_uri})
-        return {"prompt": req.prompt, "media": media}
+        input_obj: Dict[str, Any] = {"prompt": req.prompt, "media": media}
+        if req.negative_prompt and self.supports_negative_prompt_for(model):
+            input_obj["negative_prompt"] = req.negative_prompt
+        return input_obj
 
     def _build_legacy_input(self, req: I2VRequest, model: str) -> Dict[str, Any]:
         _, _, data_uri = encode_image_base64(req.image_path)
         input_obj: Dict[str, Any] = {"prompt": req.prompt}
-        if req.negative_prompt:
+        if req.negative_prompt and self.supports_negative_prompt_for(model):
             input_obj["negative_prompt"] = req.negative_prompt
         if "kf2v" in model.lower() and req.last_frame_path:
             _, _, last_uri = encode_image_base64(req.last_frame_path)
@@ -648,7 +667,7 @@ class WanI2VProvider(I2VProvider):
             "prompt_extend": bool(req.extra.get("prompt_extend", False)),
         }
         if self._uses_media_protocol(model):
-            input_obj = self._build_media_input(req)
+            input_obj = self._build_media_input(req, model)
             parameters["ratio"] = req.aspect_ratio or "adaptive"
         else:
             input_obj = self._build_legacy_input(req, model)
@@ -722,6 +741,10 @@ class KlingI2VProvider(I2VProvider):
             return False
         return True
 
+    def supports_negative_prompt_for(self, model: Optional[str] = None) -> bool:
+        resolved = (model or self.default_model).strip()
+        return self._uses_legacy_api(resolved)
+
     def _normalize_v2_resolution(self, resolution: Optional[str], model: str) -> str:
         raw = (resolution or "").strip().lower()
         raw = {"std": "720p", "pro": "1080p"}.get(raw, raw)
@@ -735,11 +758,8 @@ class KlingI2VProvider(I2VProvider):
 
     def _submit_v2(self, req: I2VRequest, base_url: str, model: str) -> str:
         _, _, first_uri = encode_image_base64(req.image_path)
-        prompt_text = req.prompt
-        if req.negative_prompt:
-            prompt_text = f"{prompt_text} Avoid: {req.negative_prompt}."
         contents: List[Dict[str, Any]] = [
-            {"type": "prompt", "text": prompt_text},
+            {"type": "prompt", "text": req.prompt},
             {"type": "first_frame", "url": first_uri},
         ]
         if req.last_frame_path:

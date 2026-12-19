@@ -168,6 +168,7 @@ class I2VProviderTests(unittest.TestCase):
                 self.assertTrue(media[0]["url"].startswith("data:image/png;base64,"))
                 self.assertEqual(body["parameters"]["ratio"], "adaptive")
                 self.assertFalse(body["parameters"]["prompt_extend"])
+                self.assertNotIn("negative_prompt", body["input"])
                 return _FakeHttpResponse(json.dumps({"output": {"task_id": "wan-1", "task_status": "PENDING"}}).encode())
             if req.full_url.endswith("/api/v1/tasks/wan-1"):
                 return _FakeHttpResponse(
@@ -182,9 +183,17 @@ class I2VProviderTests(unittest.TestCase):
                 provider = i2v_providers.get_provider("wan")
                 self.assertTrue(provider.supports_last_frame_for(None))
                 self.assertFalse(provider.supports_last_frame_for("wan2.6-i2v"))
+                self.assertFalse(provider.supports_negative_prompt_for(None))
+                self.assertTrue(provider.supports_negative_prompt_for("wan2.6-i2v"))
+                self.assertTrue(provider.supports_negative_prompt_for("wan2.7-i2v-2026-04-25"))
                 out = self.tmp / "wan.mp4"
                 res = provider.generate(
-                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path, last_frame_path=self.img_path),
+                    i2v_providers.I2VRequest(
+                        prompt="run",
+                        image_path=self.img_path,
+                        last_frame_path=self.img_path,
+                        negative_prompt="background scenery, text",
+                    ),
                     out,
                     poll_interval=0.0,
                 )
@@ -197,6 +206,7 @@ class I2VProviderTests(unittest.TestCase):
                 body = json.loads(req.data.decode("utf-8"))
                 self.assertEqual(body["model"], "wan2.6-i2v")
                 self.assertTrue(body["input"]["img_url"].startswith("data:image/png;base64,"))
+                self.assertEqual(body["input"]["negative_prompt"], "background scenery, text")
                 return _FakeHttpResponse(json.dumps({"output": {"task_id": "wan-2", "task_status": "PENDING"}}).encode())
             if req.full_url.endswith("/api/v1/tasks/wan-2"):
                 return _FakeHttpResponse(
@@ -210,7 +220,12 @@ class I2VProviderTests(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 out = self.tmp / "wan2.mp4"
                 i2v_providers.get_provider("wan").generate(
-                    i2v_providers.I2VRequest(prompt="run", image_path=self.img_path, model="wan2.6-i2v"),
+                    i2v_providers.I2VRequest(
+                        prompt="run",
+                        image_path=self.img_path,
+                        model="wan2.6-i2v",
+                        negative_prompt="background scenery, text",
+                    ),
                     out,
                     poll_interval=0.0,
                 )
@@ -227,6 +242,8 @@ class I2VProviderTests(unittest.TestCase):
                 body = json.loads(req.data.decode("utf-8"))
                 types = [item["type"] for item in body["contents"]]
                 self.assertEqual(types, ["prompt", "first_frame", "last_frame"])
+                self.assertEqual(body["contents"][0]["text"], "wave")
+                self.assertNotIn("negative_prompt", body)
                 self.assertTrue(body["contents"][1]["url"].startswith("data:image/png;base64,"))
                 self.assertEqual(body["settings"], {"resolution": "1080p", "duration": 5})
                 return _FakeHttpResponse(json.dumps({"code": 0, "data": {"id": "kl-1", "status": "submitted"}}).encode())
@@ -239,9 +256,17 @@ class I2VProviderTests(unittest.TestCase):
         env = {"KLING_ACCESS_KEY": "ak", "KLING_SECRET_KEY": "sk", "KLING_API_KEY": ""}
         with mock.patch.dict(os.environ, env, clear=False):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+                provider = i2v_providers.get_provider("kling")
+                self.assertFalse(provider.supports_negative_prompt_for(None))
+                self.assertTrue(provider.supports_negative_prompt_for("kling-v2-6"))
                 out = self.tmp / "kling.mp4"
-                res = i2v_providers.get_provider("kling").generate(
-                    i2v_providers.I2VRequest(prompt="wave", image_path=self.img_path, last_frame_path=self.img_path),
+                res = provider.generate(
+                    i2v_providers.I2VRequest(
+                        prompt="wave",
+                        image_path=self.img_path,
+                        last_frame_path=self.img_path,
+                        negative_prompt="text, camera movement",
+                    ),
                     out,
                     poll_interval=0.0,
                 )
@@ -257,6 +282,7 @@ class I2VProviderTests(unittest.TestCase):
                 body = json.loads(req.data.decode("utf-8"))
                 self.assertEqual(body["model_name"], "kling-v2-6")
                 self.assertEqual(body["mode"], "pro")
+                self.assertEqual(body["negative_prompt"], "text, camera movement")
                 self.assertFalse(body["image"].startswith("data:"))
                 self.assertFalse(body["image_tail"].startswith("data:"))
                 return _FakeHttpResponse(json.dumps({"code": 0, "data": {"task_id": "kl-old", "task_status": "submitted"}}).encode())
@@ -271,7 +297,13 @@ class I2VProviderTests(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
                 out = self.tmp / "kling-legacy.mp4"
                 res = i2v_providers.get_provider("kling").generate(
-                    i2v_providers.I2VRequest(prompt="wave", image_path=self.img_path, last_frame_path=self.img_path, model="kling-v2-6"),
+                    i2v_providers.I2VRequest(
+                        prompt="wave",
+                        image_path=self.img_path,
+                        last_frame_path=self.img_path,
+                        model="kling-v2-6",
+                        negative_prompt="text, camera movement",
+                    ),
                     out,
                     poll_interval=0.0,
                 )
@@ -414,6 +446,41 @@ class I2VProviderTests(unittest.TestCase):
             self.assertIsInstance(i2v_providers.get_provider("dummy-custom-test"), _DummyCustomProvider)
         finally:
             i2v_providers.PROVIDERS.pop("dummy-custom-test", None)
+
+    def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
+        prompt = i2v.build_state_prompt("idle", "green")
+        self.assertIn("chroma-key green (#00FF00)", prompt)
+        self.assertIn("flat solid", prompt)
+        self.assertIn("fixed tripod", prompt)
+        self.assertIn("same proportions, outfit, and art style", prompt)
+        lowered = prompt.lower()
+        for phrase in ("zero scenery", "no zoom", "no pan", "shadowless", "avoid", "without", " no "):
+            self.assertNotIn(phrase, lowered)
+
+        blue_prompt = i2v.build_state_prompt("idle", "blue")
+        self.assertIn("chroma-key blue (#0000FF)", blue_prompt)
+        self.assertNotIn("green", blue_prompt)
+        self.assertLessEqual(len(prompt), i2v_providers.get_provider("veo").max_prompt_chars)
+
+    def test_state_motion_hints_are_distinct_and_semantic(self) -> None:
+        hints = i2v.STATE_MOTION_HINTS
+        self.assertNotIn("jogging", hints["running"].lower())
+        self.assertIn("processing a task", hints["running"])
+        self.assertIn("Expectant waiting", hints["waiting"])
+        self.assertIn("approval or input", hints["waiting"])
+        self.assertIn("review", hints["review"].lower())
+        self.assertNotEqual(hints["waiting"], hints["idle"])
+        provider = i2v_providers.get_provider("veo")
+        for state in webm_pet.WEBM_ALL_STATES:
+            prompt = i2v.build_state_prompt(state, "green")
+            self.assertLessEqual(len(prompt), provider.max_prompt_chars)
+
+    def test_clamp_negative_prompt_trims_at_comma_boundary(self) -> None:
+        text = "alpha, beta, gamma, delta"
+        out = i2v.clamp_negative_prompt(text, len("alpha, beta, gam"))
+        self.assertEqual(out, "alpha, beta")
+        self.assertEqual(i2v.clamp_negative_prompt("  alpha ,  beta  ", 100), "alpha , beta")
+        self.assertEqual(i2v.clamp_negative_prompt(text, 0), text)
 
     def test_progressive_state_selection_never_batches_without_flag(self) -> None:
         work = self.tmp / "work"
