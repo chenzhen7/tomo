@@ -139,8 +139,35 @@ description: Create, animate, key, validate, and package tomo-webm desktop pets 
 
 ## 扩展其他图生视频 API
 
-所有后端实现集中在 [i2v_providers.py](scripts/i2v_providers.py)。如需接入新的图生视频平台：
-1. 继承 `I2VProvider` 并用 `@register_provider` 注册；
-2. 填写类元信息（`id`、`label`、`env_keys`、`default_base`、`default_model`、`supports_last_frame` 等），`default_model` 填该平台当前旗舰模型并保证可用 `--model` 覆盖；
-3. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`（若不同模型走不同协议，再覆盖 `poll_once_for` / `supports_last_frame_for`；如下载需二次鉴权再覆盖 `resolve_download`）。
-轮询超时、网络瞬时抖动重试、代理读取与原子下载均由基类统一处理。
+先判断接入方式，**不要直接编辑已安装 skill 目录里的 `scripts/i2v_providers.py`**（该目录随 tomo 更新整目录覆盖，手改会在下次更新丢失）：
+
+- **仅换模型或换中转域名，协议不变** → 不改代码：用 `--model <模型ID>`、`--base-url <地址>` 或 `I2V_BASE_URL` 即可。
+- **新厂商或接口协议不同** → 在用户插件目录新增一个 `.py` 文件（默认 `~/.tomo/i2v-providers/`，可用环境变量 `TOMO_I2V_PROVIDERS_DIR` 指定；该目录在 skill 目录之外，更新不会覆盖，各 Agent 共用）。插件文件可 `from i2v_providers import I2VProvider, I2VRequest, register_provider, http_json, encode_image_base64`（脚本运行时会自动把 `scripts/` 加入 `sys.path`）。
+
+插件骨架：
+
+```python
+from i2v_providers import I2VProvider, I2VRequest, register_provider, http_json
+
+@register_provider
+class MyVendorI2VProvider(I2VProvider):
+    id = "myvendor"                # 与内置同名则覆盖内置后端
+    label = "MyVendor"
+    env_keys = ("MYVENDOR_API_KEY",)
+    base_env = "MYVENDOR_BASE_URL"
+    default_base = "https://api.myvendor.example"
+    default_model = "current-flagship-model"   # 当前旗舰，可用 --model 覆盖
+    default_duration = 5
+    default_resolution = "720P"
+    supports_last_frame = True
+
+    def submit(self, req: I2VRequest, base_url: str) -> str:
+        ...  # 返回 task_id
+
+    def poll_once(self, task_id: str, base_url: str):
+        ...  # 返回 (state, video_ref, err)，state ∈ {"pending", "succeeded", "failed"}
+```
+
+- 若不同模型走不同协议，再覆盖 `poll_once_for(task_id, base_url, model)` / `supports_last_frame_for(model)`；如下载需二次鉴权再覆盖 `resolve_download(ref, base_url)`。
+- 轮询超时、网络瞬时抖动重试、代理读取与原子下载均由基类统一处理。
+- `i2v.py check` 会输出 `providersDir`、`pluginErrors`（插件加载失败原因）与每个后端的 `pluginFile`，接入后先运行 check 确认插件已加载。

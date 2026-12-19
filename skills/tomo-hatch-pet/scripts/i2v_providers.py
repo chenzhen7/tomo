@@ -11,6 +11,9 @@
   1. 声明类属性（id / label / env_keys / default_model / default_base / ...）
   2. 实现 `submit(req, base_url) -> task_id` 与 `poll_once(task_id, base_url) -> (state, ref, err)`
   3. 若下载链接需二次换取或鉴权头，覆盖 `resolve_download(ref, base_url)`
+
+本文件随 tomo 更新会被整目录覆盖：自定义厂商请写成插件文件放进用户插件目录
+（默认 `~/.tomo/i2v-providers/*.py`，可用 `TOMO_I2V_PROVIDERS_DIR` 指定），启动时自动加载。
 """
 
 from __future__ import annotations
@@ -18,11 +21,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import importlib.util
 import json
 import mimetypes
 import os
 import shutil
 import socket
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -382,13 +387,53 @@ class I2VProvider(ABC):
 
 
 PROVIDERS: Dict[str, Type[I2VProvider]] = {}
+PROVIDER_PLUGINS: Dict[str, str] = {}
+PLUGIN_ERRORS: List[Dict[str, str]] = []
+PLUGIN_DIR_ENV = "TOMO_I2V_PROVIDERS_DIR"
+_ACTIVE_PLUGIN_FILE: Optional[str] = None
 
 
 def register_provider(cls: Type[I2VProvider]) -> Type[I2VProvider]:
     if not cls.id:
         raise ValueError(f"{cls.__name__} 缺少 id")
     PROVIDERS[cls.id] = cls
+    if _ACTIVE_PLUGIN_FILE:
+        PROVIDER_PLUGINS[cls.id] = _ACTIVE_PLUGIN_FILE
+    else:
+        PROVIDER_PLUGINS.pop(cls.id, None)
     return cls
+
+
+def user_providers_dir() -> Path:
+    """用户级插件目录：默认 `~/.tomo/i2v-providers`，位于内置 skill 目录之外，不随 tomo 更新被覆盖。"""
+    override = os.environ.get(PLUGIN_DIR_ENV, "").strip()
+    return Path(override).expanduser() if override else Path.home() / ".tomo" / "i2v-providers"
+
+
+def load_user_providers(directory: Optional[Path] = None) -> List[Dict[str, str]]:
+    """加载用户插件目录下全部 `*.py` 后端；同名 id 覆盖内置后端，坏插件不影响其余插件加载。"""
+    global _ACTIVE_PLUGIN_FILE
+    target = Path(directory) if directory is not None else user_providers_dir()
+    PLUGIN_ERRORS.clear()
+    if not target.is_dir():
+        return []
+    for file in sorted(target.glob("*.py")):
+        digest = hashlib.sha1(str(file.resolve()).encode("utf-8")).hexdigest()[:10]
+        module_name = f"tomo_i2v_plugin_{digest}"
+        try:
+            spec = importlib.util.spec_from_file_location(module_name, file)
+            if spec is None or spec.loader is None:
+                raise RuntimeError("无法创建模块加载器")
+            module = importlib.util.module_from_spec(spec)
+            _ACTIVE_PLUGIN_FILE = str(file)
+            spec.loader.exec_module(module)
+        except Exception as exc:  # noqa: BLE001 — 坏插件需可见地报告，但不阻断其余后端
+            msg = f"{type(exc).__name__}: {exc}"
+            PLUGIN_ERRORS.append({"file": str(file), "error": msg})
+            print(f"[i2v] 用户插件加载失败 {file}：{msg}", file=sys.stderr)
+        finally:
+            _ACTIVE_PLUGIN_FILE = None
+    return list(PLUGIN_ERRORS)
 
 
 def get_provider(provider_id: str) -> I2VProvider:
@@ -897,3 +942,6 @@ class VeoI2VProvider(I2VProvider):
         if ref.startswith(("http://", "https://")):
             return ref, self._headers()
         return f"{_ensure_veo_base(base_url)}/{ref.lstrip('/')}", self._headers()
+
+
+load_user_providers()

@@ -339,6 +339,62 @@ class I2VProviderTests(unittest.TestCase):
             "https://relay.example.com/api/v1/tasks/1",
         )
 
+    def test_user_plugin_dir_loads_custom_provider(self) -> None:
+        plugin_dir = self.tmp / "i2v-providers"
+        plugin_dir.mkdir()
+        (plugin_dir / "my_vendor.py").write_text(
+            "from i2v_providers import I2VProvider, register_provider\n"
+            "@register_provider\n"
+            "class MyVendorProvider(I2VProvider):\n"
+            "    id = 'my-vendor-test'\n"
+            "    label = 'My Vendor'\n"
+            "    default_model = 'flagship-1'\n"
+            "    def submit(self, req, base_url):\n"
+            "        return 'task-1'\n"
+            "    def poll_once(self, task_id, base_url):\n"
+            "        return 'succeeded', 'https://cdn.example/v.mp4', None\n",
+            encoding="utf-8",
+        )
+        try:
+            with mock.patch.dict(os.environ, {"TOMO_I2V_PROVIDERS_DIR": str(plugin_dir)}, clear=False):
+                self.assertEqual(i2v_providers.user_providers_dir(), plugin_dir)
+                errors = i2v_providers.load_user_providers()
+            self.assertEqual(errors, [])
+            provider = i2v_providers.get_provider("my-vendor-test")
+            self.assertEqual(provider.default_model, "flagship-1")
+            self.assertEqual(i2v_providers.PROVIDER_PLUGINS["my-vendor-test"], str(plugin_dir / "my_vendor.py"))
+        finally:
+            i2v_providers.PROVIDERS.pop("my-vendor-test", None)
+            i2v_providers.PROVIDER_PLUGINS.pop("my-vendor-test", None)
+            i2v_providers.load_user_providers(self.tmp / "nonexistent")
+
+    def test_user_plugin_error_is_reported_without_blocking_others(self) -> None:
+        plugin_dir = self.tmp / "i2v-providers-bad"
+        plugin_dir.mkdir()
+        (plugin_dir / "01_bad.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+        (plugin_dir / "02_good.py").write_text(
+            "from i2v_providers import I2VProvider, register_provider\n"
+            "@register_provider\n"
+            "class GoodProvider(I2VProvider):\n"
+            "    id = 'good-plugin-test'\n"
+            "    default_model = 'm1'\n"
+            "    def submit(self, req, base_url):\n"
+            "        return 't1'\n"
+            "    def poll_once(self, task_id, base_url):\n"
+            "        return 'pending', None, None\n",
+            encoding="utf-8",
+        )
+        try:
+            errors = i2v_providers.load_user_providers(plugin_dir)
+            self.assertEqual(len(errors), 1)
+            self.assertEqual(errors[0]["file"], str(plugin_dir / "01_bad.py"))
+            self.assertIn("boom", errors[0]["error"])
+            self.assertEqual(i2v_providers.get_provider("good-plugin-test").default_model, "m1")
+        finally:
+            i2v_providers.PROVIDERS.pop("good-plugin-test", None)
+            i2v_providers.PROVIDER_PLUGINS.pop("good-plugin-test", None)
+            i2v_providers.load_user_providers(self.tmp / "nonexistent")
+
     def test_custom_provider_registration_interface(self) -> None:
         @i2v_providers.register_provider
         class _DummyCustomProvider(i2v_providers.I2VProvider):

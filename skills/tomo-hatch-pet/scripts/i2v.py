@@ -40,10 +40,13 @@ from i2v_providers import (  # noqa: E402
     DEFAULT_POLL_TIMEOUT,
     I2VProvider,
     I2VRequest,
+    PLUGIN_ERRORS,
+    PROVIDER_PLUGINS,
     detect_providers,
     get_provider,
     list_providers,
     proxy_status,
+    user_providers_dir,
 )
 import webm_pet  # noqa: E402
 
@@ -239,6 +242,7 @@ def cmd_check(_args: argparse.Namespace) -> None:
         rows.append(
             {
                 **p.descriptor(),
+                "pluginFile": PROVIDER_PLUGINS.get(p.id),
                 "proxy": {"url": proxy, "source": source} if proxy else None,
             }
         )
@@ -246,6 +250,8 @@ def cmd_check(_args: argparse.Namespace) -> None:
         json.dumps(
             {
                 "configuredIds": [p.id for p in configured],
+                "providersDir": str(user_providers_dir()),
+                "pluginErrors": PLUGIN_ERRORS,
                 "providers": rows,
             },
             ensure_ascii=False,
