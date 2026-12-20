@@ -138,11 +138,10 @@ def build_state_prompt(
         f"with {space_desc}, keeping the same proportions, outfit, and art style."
     )
     parts = [
-        "A completely flat, solid, uniform background, identical to the background of the input image.",
         f"Animate only the exact character from the input image in place: {cleaned}",
         framing_rule,
         f"Locked tripod camera, constant framing. {frame_rule}",
-        "Every pixel of the background stays exactly identical to the input image from the first frame to the last frame, constant in color and brightness.",
+        "Every pixel of the background stays exactly identical to the input image from the first frame to the last frame; do not change the background.",
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())

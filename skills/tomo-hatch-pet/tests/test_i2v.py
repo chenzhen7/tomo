@@ -478,8 +478,10 @@ class I2VProviderTests(unittest.TestCase):
     def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
         action = "gently stretches arms and smiles at the viewer"
         prompt = i2v.build_state_prompt("idle", action, "green")
-        self.assertTrue(prompt.startswith("A completely flat, solid, uniform background, identical to the background of the input image."))
-        self.assertIn("Every pixel of the background stays exactly identical to the input image from the first frame to the last frame, constant in color and brightness.", prompt)
+        self.assertTrue(prompt.startswith("Animate only the exact character from the input image in place:"))
+        self.assertNotIn("A completely flat, solid, uniform background", prompt)
+        self.assertIn("Every pixel of the background stays exactly identical to the input image from the first frame to the last frame; do not change the background.", prompt)
+        self.assertNotIn("constant in color and brightness", prompt)
         self.assertIn("Locked tripod camera", prompt)
         self.assertIn("full-body at the exact same size, distance, and centered position", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
