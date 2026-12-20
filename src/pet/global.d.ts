@@ -34,6 +34,8 @@ declare global {
       click: () => void
       /** 250ms 内的第二次点击：打开聊天窗口 */
       doubleClick: () => void
+      /** 右键宠物本体：由主进程弹出原生菜单 */
+      contextMenu: () => void
     }
   }
 }

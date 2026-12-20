@@ -52,6 +52,7 @@ export class PetWindow {
   private clickPet: () => PetActionTarget | null
   private onDoubleClick: () => void
   private onToolbarAction: (action: PetToolbarAction) => void
+  private onContextMenu: (win: BrowserWindow) => void
   private onBodyError: (message: string) => void
   private onActionError: (message: string) => void
   /** 当前角色名：视觉小说样式的名牌；没有激活角色时为 null */
@@ -82,6 +83,7 @@ export class PetWindow {
       /** 250ms 内的第二次点击：打开聊天窗口（单击动作由渲染进程延迟判定后照常发） */
       onDoubleClick?: () => void
       onToolbarAction?: (action: PetToolbarAction) => void
+      onContextMenu?: (win: BrowserWindow) => void
       /** 图集加载失败回报（窗口自己弹不出提示，由主进程转给管理界面） */
       onBodyError?: (message: string) => void
       onActionError?: (message: string) => void
@@ -97,6 +99,7 @@ export class PetWindow {
     this.clickPet = deps.clickPet
     this.onDoubleClick = deps.onDoubleClick ?? (() => {})
     this.onToolbarAction = deps.onToolbarAction ?? (() => {})
+    this.onContextMenu = deps.onContextMenu ?? (() => {})
     this.onBodyError = deps.onBodyError ?? (() => {})
     this.onActionError = deps.onActionError ?? (() => {})
     this.activeCharacterName = deps.activeCharacterName ?? (() => null)
@@ -460,6 +463,10 @@ export class PetWindow {
       if (!this.win) return
       this.recordInteraction("double-click")
       this.onDoubleClick()
+    })
+    ipcMain.on(IPC.petContextMenu, (event) => {
+      if (!this.win || event.sender !== this.win.webContents) return
+      this.onContextMenu(this.win)
     })
     ipcMain.handle(IPC.petToolbarAction, (event, action) => {
       if (!this.win || event.sender !== this.win.webContents) {

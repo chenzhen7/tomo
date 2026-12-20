@@ -237,6 +237,7 @@ export const IPC = {
   /** 本体描边样式（白色 / 黑色 / 无） */
   petOutlineStyle: "tomo:pet-outline-style",
   petToolbarAction: "tomo:pet-toolbar-action",
+  petContextMenu: "tomo:pet-context-menu",
   petActionError: "tomo:pet-action-error",
   petSetInteractive: "tomo:pet-set-interactive",
   petDragStart: "tomo:pet-drag-start",

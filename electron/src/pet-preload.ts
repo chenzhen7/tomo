@@ -53,4 +53,5 @@ contextBridge.exposeInMainWorld("tomoPet", {
   dragEnd: () => ipcRenderer.send(IPC.petDragEnd),
   click: () => ipcRenderer.send(IPC.petClick),
   doubleClick: () => ipcRenderer.send(IPC.petDoubleClick),
+  contextMenu: () => ipcRenderer.send(IPC.petContextMenu),
 })

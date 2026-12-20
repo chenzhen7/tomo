@@ -316,19 +316,17 @@ let dragging = false
 /** 按下时的屏幕坐标，用来判位移有没有越过阈值 */
 let pressX = 0
 let pressY = 0
-/** 待判定的单击：250ms 内没有第二次点击才真的发出去 */
-let clickTimer: ReturnType<typeof setTimeout> | null = null
+/** 上一次触发单击的时间戳（`performance.now()`），用于判定双击窗口 */
+let lastClickAt = 0
 
 /**
- * 双击判定窗口。单击动作（打招呼）延迟到窗口结束才发，代价是 250ms 延迟；
- * 双击打开聊天，并取消那次单击动作——否则双击会先触发一次打招呼再开窗。
+ * 双击判定窗口。单击动作立即发给主进程（不等待窗口结束，消除点击顿挫）；
+ * 若 250ms 内发生第二次点击，则视为双击打开聊天窗。
  */
 const DOUBLE_CLICK_MS = 250
 
 function clearPendingClick() {
-  if (clickTimer === null) return
-  clearTimeout(clickTimer)
-  clickTimer = null
+  lastClickAt = 0
 }
 
 /**
@@ -347,6 +345,16 @@ const artCanvas = document.createElement("canvas")
 const artCtx = artCanvas.getContext("2d")!
 const silhouetteCanvas = document.createElement("canvas")
 const silhouetteCtx = silhouetteCanvas.getContext("2d")!
+
+// WebM 切动作快照交叉淡入淡出：只保存旧帧快照，不并行解码两路视频
+const WEBM_CROSSFADE_MS = 150
+const prevFrameCanvas = document.createElement("canvas")
+const prevFrameCtx = prevFrameCanvas.getContext("2d")!
+const nextFrameCanvas = document.createElement("canvas")
+const nextFrameCtx = nextFrameCanvas.getContext("2d")!
+let crossfadePending = false
+let crossfadeStartedAt: number | null = null
+let hasPaintedWebmFrame = false
 
 /**
  * 画布备份存储 = CSS 显示尺寸 × 设备像素比。
@@ -369,6 +377,12 @@ function syncBackingStore(): boolean {
   artCanvas.height = height
   silhouetteCanvas.width = width
   silhouetteCanvas.height = height
+  prevFrameCanvas.width = width
+  prevFrameCanvas.height = height
+  nextFrameCanvas.width = width
+  nextFrameCanvas.height = height
+  crossfadePending = false
+  crossfadeStartedAt = null
   return true
 }
 syncBackingStore()
@@ -418,6 +432,11 @@ function clearWebmEngine() {
   activeVideo = null
   webmBody = null
   webmHitData = null
+  crossfadePending = false
+  crossfadeStartedAt = null
+  hasPaintedWebmFrame = false
+  prevFrameCtx.clearRect(0, 0, prevFrameCanvas.width, prevFrameCanvas.height)
+  nextFrameCtx.clearRect(0, 0, nextFrameCanvas.width, nextFrameCanvas.height)
   for (const video of webmVideoPool.values()) {
     video.pause()
     video.onended = null
@@ -492,10 +511,21 @@ function applyWebmState(target: PetActionTarget, variant: number, forceRestart: 
   const sameVideo = nextVideo === activeVideo
 
   if (!sameVideo) {
+    const prevVideo = activeVideo
+    if (hasPaintedWebmFrame && canvas.width > 0 && canvas.height > 0) {
+      prevFrameCtx.clearRect(0, 0, prevFrameCanvas.width, prevFrameCanvas.height)
+      prevFrameCtx.drawImage(canvas, 0, 0)
+      crossfadePending = true
+      crossfadeStartedAt = null
+    }
     cancelActiveRvfc()
-    if (activeVideo) {
-      activeVideo.pause()
-      activeVideo.onended = null
+    if (prevVideo) {
+      prevVideo.pause()
+      prevVideo.onended = null
+      // 后台把切走的瞬时视频复位到首帧，避免下次点击时临时等 VP9 seek
+      if (!prevVideo.loop && prevVideo.readyState >= 1 && prevVideo.currentTime > 0) {
+        prevVideo.currentTime = 0
+      }
     }
     activeVideo = nextVideo
   }
@@ -503,7 +533,7 @@ function applyWebmState(target: PetActionTarget, variant: number, forceRestart: 
   nextVideo.onended = null
   if (transient) {
     nextVideo.loop = false
-    if (!sameVideo || forceRestart) {
+    if ((!sameVideo || forceRestart) && nextVideo.currentTime !== 0) {
       nextVideo.currentTime = 0
     }
   } else if (clips.length > 1) {
@@ -514,7 +544,7 @@ function applyWebmState(target: PetActionTarget, variant: number, forceRestart: 
       currentVariant = nextVar
       applyWebmState(target, nextVar, true)
     }
-    if (!sameVideo || forceRestart) {
+    if ((!sameVideo || forceRestart) && nextVideo.currentTime !== 0) {
       nextVideo.currentTime = 0
     }
   } else {
@@ -668,9 +698,36 @@ function paintWebmFrame(video: HTMLVideoElement) {
   if (video.readyState < 2) return
   syncBackingStore()
   const inset = outlineInset()
+  if (crossfadePending) {
+    crossfadePending = false
+    crossfadeStartedAt = performance.now()
+  }
+  const t =
+    crossfadeStartedAt === null
+      ? 1
+      : Math.min(1, Math.max(0, (performance.now() - crossfadeStartedAt) / WEBM_CROSSFADE_MS))
   drawAlignedWebmVideo(artCtx, video, inset)
   stripLowAlpha(artCtx)
-  drawCompositeWithOutline(inset)
+  if (t < 1) {
+    // 先把新帧（含描边）画到 nextFrameCanvas，再用 lighter 按 (1-e, e) 线性混合：
+    // 重叠区 alpha 恒为 1，不会让白色描边从半透明身体后面透出闪白，也不会给残影肢体叠白底。
+    const eased = 1 - (1 - t) * (1 - t)
+    drawCompositeWithOutline(inset)
+    nextFrameCtx.clearRect(0, 0, nextFrameCanvas.width, nextFrameCanvas.height)
+    nextFrameCtx.drawImage(canvas, 0, 0)
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.globalAlpha = 1 - eased
+    ctx.drawImage(prevFrameCanvas, 0, 0)
+    ctx.globalCompositeOperation = "lighter"
+    ctx.globalAlpha = eased
+    ctx.drawImage(nextFrameCanvas, 0, 0)
+    ctx.globalCompositeOperation = "source-over"
+    ctx.globalAlpha = 1
+  } else {
+    crossfadeStartedAt = null
+    drawCompositeWithOutline(inset)
+  }
+  hasPaintedWebmFrame = true
   drawAlignedWebmVideo(hitCtx, video, inset)
   webmHitData = null
 }
@@ -703,7 +760,7 @@ function loop(now: number) {
         ? "none"
         : `${currentState}|${rowOf(currentState)}|${frame}`
     if (resized || key !== paintedKey) paint(frame)
-  } else if (bodyMode === "webm" && resized && activeVideo) {
+  } else if (bodyMode === "webm" && activeVideo && (resized || crossfadeStartedAt !== null)) {
     paintWebmFrame(activeVideo)
   }
   requestAnimationFrame(loop)
@@ -982,17 +1039,15 @@ window.addEventListener("mouseup", (e) => {
   if (!pressed) return
   pressed = false
   if (!dragging) {
-    // 始终没越过阈值 = 一次点击，不是位置变更。单/双击判定放在渲染进程：
-    // 250ms 内来了第二次点击就开聊天；否则补发单击。动作本身播什么仍由主进程决定
-    if (clickTimer !== null) {
-      clearPendingClick()
+    // 单击立即下发播动画，消除 250ms 等待感；若 250ms 内再次点击则触发双击开聊天。
+    const now = performance.now()
+    if (lastClickAt > 0 && now - lastClickAt <= DOUBLE_CLICK_MS) {
+      lastClickAt = 0
       window.tomoPet?.doubleClick()
       return
     }
-    clickTimer = setTimeout(() => {
-      clickTimer = null
-      window.tomoPet?.click()
-    }, DOUBLE_CLICK_MS)
+    lastClickAt = now
+    window.tomoPet?.click()
     return
   }
   dragging = false
@@ -1003,6 +1058,8 @@ window.addEventListener("mouseup", (e) => {
 
 window.addEventListener("contextmenu", (e) => {
   e.preventDefault()
+  toolbar.hide()
+  window.tomoPet?.contextMenu()
 })
 
 // ---------------------------------------------------------------- 主进程状态下发 / 调试面板

@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { app, BrowserWindow, dialog, session, shell } from "electron"
+import { app, BrowserWindow, dialog, Menu, session, shell } from "electron"
 import { autoUpdater } from "electron-updater"
 
 import { applyAutostart, hasHiddenArg, isStartedHidden } from "./autostart"
@@ -88,7 +88,15 @@ import { QuickChatController } from "./quick-chat/QuickChatController"
 import { QuickChatPresenter } from "./quick-chat/QuickChatPresenter"
 import { QuickChatWindow } from "./quick-chat/QuickChatWindow"
 import { registerQuickChatIpc } from "./quick-chat/quick-chat-ipc"
-import { petBubbleTone, type PetBubbleTone } from "../../src/shared/pet"
+import {
+  DEFAULT_PET_SCALE,
+  PET_OUTLINE_STYLES,
+  PET_OUTLINE_STYLE_LABEL,
+  PET_TOOLBAR_POSITIONS,
+  petBubbleTone,
+  type PetBubbleTone,
+  type PetToolbarPosition,
+} from "../../src/shared/pet"
 import { IDLE_TICK_MS } from "../../src/shared/pet-action"
 import { UPDATE_BASE_URL } from "../../src/shared/urls"
 import { AudioLibraryService } from "./service/AudioLibraryService"
@@ -545,6 +553,7 @@ async function boot() {
       }
       notifySettingsChanged()
     },
+    onContextMenu: (win) => showPetContextMenu(win),
     // 宠物窗口自己弹不出提示：把加载失败转给管理界面，错误必须可见
     onBodyError: (message) => broadcastPetError(message),
     onActionError: (message) => broadcastPetError(message),
@@ -693,6 +702,111 @@ async function boot() {
     petWindow.refreshToolbar()
     tray?.refresh()
     broadcastSettings()
+  }
+
+  const PET_SCALE_PRESETS = [50, 75, 100, 125, 150] as const
+  const PET_TOOLBAR_POSITION_LABEL: Record<PetToolbarPosition, string> = {
+    bottom: "底部",
+    left: "左侧",
+    right: "右侧",
+  }
+
+  const showPetContextMenu = (win: BrowserWindow) => {
+    const activeId = settings.getActiveCharacter()
+    const list = characters.list(activeId)
+    const muted = settings.getGuard().muted
+    const scale = settings.getPetScale()
+    const outline = settings.getPetOutlineStyle()
+    const toolbarPosition = settings.getPetToolbarPosition()
+
+    const menu = Menu.buildFromTemplate([
+      { label: "打开聊天", click: () => chatWindow.show() },
+      {
+        label: "切换角色",
+        enabled: list.length > 0,
+        submenu: list.map((c) => ({
+          label: c.name,
+          type: "radio" as const,
+          checked: c.id === activeId,
+          click: () => {
+            if (c.id !== activeId) activateCharacter(c.id)
+          },
+        })),
+      },
+      { type: "separator" },
+      {
+        label: muted ? "开启声音" : "关闭声音",
+        click: () => {
+          settings.setGuard({ muted: !settings.getGuard().muted })
+          notifySettingsChanged()
+        },
+      },
+      {
+        label: "设置",
+        submenu: [
+          {
+            label: "宠物大小",
+            submenu: PET_SCALE_PRESETS.map((preset) => ({
+              label:
+                preset === DEFAULT_PET_SCALE ? `${preset}%（默认）` : `${preset}%`,
+              type: "radio" as const,
+              checked: scale === preset,
+              click: () => {
+                settings.setPetScale(preset)
+                petWindow.refreshScale()
+                broadcastSettings()
+              },
+            })),
+          },
+          {
+            label: "宠物描边",
+            submenu: PET_OUTLINE_STYLES.map((style) => ({
+              label: PET_OUTLINE_STYLE_LABEL[style],
+              type: "radio" as const,
+              checked: outline === style,
+              click: () => {
+                settings.setPetOutlineStyle(style)
+                notifySettingsChanged()
+              },
+            })),
+          },
+          {
+            label: "操作栏位置",
+            submenu: PET_TOOLBAR_POSITIONS.map((position) => ({
+              label: PET_TOOLBAR_POSITION_LABEL[position],
+              type: "radio" as const,
+              checked: toolbarPosition === position,
+              click: () => {
+                settings.setPetToolbarPosition(position)
+                notifySettingsChanged()
+              },
+            })),
+          },
+          { type: "separator" },
+          {
+            label: "重置位置",
+            click: () => {
+              settings.clearPetPosition()
+              petWindow.resetPosition()
+            },
+          },
+        ],
+      },
+      {
+        label: "隐藏桌宠",
+        click: () => {
+          settings.setPetVisible(false)
+          notifySettingsChanged()
+        },
+      },
+      { type: "separator" },
+      {
+        label: "停用当前角色",
+        enabled: activeId !== null,
+        click: () => deactivateCharacter(),
+      },
+    ])
+    menu.popup({ window: win })
   }
 
   /** 聊天页跳转：叫回管理窗口并发送目标（管理窗口尚未加载时等 did-finish-load 再发） */
