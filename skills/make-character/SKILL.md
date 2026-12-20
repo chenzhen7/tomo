@@ -166,7 +166,7 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
   "speed": 1.0,
   "lang": "zh",
   "description": "歌剧院的明星，温柔与执念并存",
-  "tags": ["原神", "芙宁娜", "枫丹"],
+  "tags": ["原神", "枫丹"],
   "events": [
     {
       "event": "session-start",
@@ -178,6 +178,7 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
 }
 ```
 
+- `tags`：建议最多不超过 3 个，不要与 `name` 重复。
 - `events[].items[].file`：`audio/` 下的**裸文件名**，扩展名支持 `mp3` / `wav` / `ogg` / `m4a` / `flac` / `aac` / `opus` / `webm`。
 
 ### ④ 语音合成
