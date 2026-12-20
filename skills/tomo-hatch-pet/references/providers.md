@@ -4,7 +4,7 @@
 
 | 后端 ID | 厂商 / 模型系列 | 密钥环境变量 | Base URL 环境变量（中转/多区域） | 默认模型 | 备注 |
 |---|---|---|---|---|---|
-| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` | `MiniMax-H3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；新协议支持首尾帧闭环、768P/2K；`--model MiniMax-Hailuo-2.3` 可切回旧模型；海外默认可设 `https://api.minimax.io` |
+| `minimax` | MiniMax 海螺（Hailuo） | `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` | `MiniMax-H3` | 语音阶段若已配 `MINIMAX_API_KEY` 可直接复用；新协议支持首尾帧闭环、768P/2K；画布固定铺 `9:16` / `16:9`（`1:1`/`3:4` 贴底铺 `9:16`，`4:3` 居中铺 `16:9`，转码时做越界检测与裁切）；`--model MiniMax-Hailuo-2.3` 可切回旧模型；海外默认可设 `https://api.minimax.io` |
 | `wan` | 阿里云百炼 通义万相 | `DASHSCOPE_API_KEY` | `DASHSCOPE_BASE_URL` | `wan3.0-video` | 新协议 `media` 支持首尾帧、480P/720P/1080P、2–30 秒；`--model` 可切 `wan2.7-i2v-2026-04-25` / `wan2.6-i2v` / `wan2.6-i2v-flash` 等；业务空间专属域名用 `DASHSCOPE_BASE_URL` 指定，新加坡区可设 `https://dashscope-intl.aliyuncs.com` |
 | `kling` | 可灵 Kling AI | `KLING_ACCESS_KEY` + `KLING_SECRET_KEY`（或 `KLING_API_KEY`） | `KLING_BASE_URL` | `kling-4.0` | 新协议支持首尾帧、720p/1080p/4k、3–30 秒；`--model` 可切 `kling-4.0-flash` / `kling-2.6` / 旧版 `kling-v2-6`；新协议 `--resolution` 取 `480p`/`720p`/`1080p`/`4k`（旧模型为 `std`/`pro`） |
 | `veo` | Google Gemini Veo | `GEMINI_API_KEY` | `GEMINI_BASE_URL` | `veo-3.1-generate-preview` | 画幅固定原生 `9:16` / `16:9`（`1:1`/`3:4` 铺 `9:16` 贴底幕布，`4:3` 铺 `16:9` 居中幕布，转码时做越界检测与裁切）；支持官方代理或中转 |

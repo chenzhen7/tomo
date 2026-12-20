@@ -154,6 +154,14 @@ class I2VProviderTests(unittest.TestCase):
         self.assertEqual(out.read_bytes(), b"FAKE_MP4_BYTES")
         self.assertEqual(len(calls), 3)
 
+    def test_minimax_canvas_aspect_mapping(self) -> None:
+        provider = i2v_providers.get_provider("minimax")
+        self.assertEqual(provider.preferred_canvas_aspect, "9:16")
+        self.assertEqual(provider.supported_aspects, ("9:16", "16:9"))
+        self.assertEqual(i2v._resolve_canvas_aspect(provider, "1:1"), "9:16")
+        self.assertEqual(i2v._resolve_canvas_aspect(provider, "3:4"), "9:16")
+        self.assertEqual(i2v._resolve_canvas_aspect(provider, "4:3"), "16:9")
+
     def test_minimax_legacy_model_uses_v1_file_retrieve(self) -> None:
         def fake_urlopen(req, timeout=0):
             if req.full_url.endswith("/v1/video_generation"):
