@@ -130,7 +130,6 @@ export function App() {
           {route.page === "characters" && (
             <CharactersPage
               onEditCharacter={(id) => navigate("character-detail", id)}
-              onOpenSettings={() => navigate("settings")}
             />
           )}
           {route.page === "stats" && <StatsPage />}

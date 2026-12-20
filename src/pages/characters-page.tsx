@@ -25,18 +25,40 @@ import { backend, toastError } from "@/lib/backend"
 import type { CharacterCardInfo, CharactersView, SettingsView } from "@/lib/types"
 import { useCurrentAgent } from "@/lib/tomo-store"
 
+type SettingsNotice = {
+  text: string
+  actionLabel: string
+  unmute: boolean
+  showPet: boolean
+}
+
 function settingsNotice(
   characterName: string,
   settings: SettingsView
-): string | null {
+): SettingsNotice | null {
   if (settings.guard.muted && !settings.petVisible) {
-    return `当前角色「${characterName}」的事件音量和桌面宠物显示均已关闭。`
+    return {
+      text: `当前角色「${characterName}」的事件音量和桌面宠物显示均已关闭。`,
+      actionLabel: "全部打开",
+      unmute: true,
+      showPet: true,
+    }
   }
   if (settings.guard.muted) {
-    return `当前角色「${characterName}」的事件音量已关闭，事件不会播放语音。`
+    return {
+      text: `当前角色「${characterName}」的事件音量已关闭，事件不会播放语音。`,
+      actionLabel: "直接打开",
+      unmute: true,
+      showPet: false,
+    }
   }
   if (!settings.petVisible) {
-    return `当前角色「${characterName}」的桌面宠物显示已关闭，桌宠不会出现在桌面上。`
+    return {
+      text: `当前角色「${characterName}」的桌面宠物显示已关闭，桌宠不会出现在桌面上。`,
+      actionLabel: "直接打开",
+      unmute: false,
+      showPet: true,
+    }
   }
   return null
 }
@@ -52,10 +74,8 @@ function settingsNotice(
  */
 export function CharactersPage({
   onEditCharacter,
-  onOpenSettings,
 }: {
   onEditCharacter: (characterId: number) => void
-  onOpenSettings: () => void
 }) {
   const currentAgent = useCurrentAgent()
   const [view, setView] = React.useState<CharactersView | null>(null)
@@ -145,6 +165,23 @@ export function CharactersPage({
   const openFolder = (c: CharacterCardInfo) =>
     void backend().openCharacterFolder(c.id).catch(toastError("打开角色文件夹"))
 
+  const enableFromNotice = (target: SettingsNotice) => {
+    if (target.unmute) {
+      void backend()
+        .setGuard({ muted: false })
+        .then((guard) =>
+          setSettings((prev) => (prev ? { ...prev, guard } : prev))
+        )
+        .catch(toastError("开启事件语音"))
+    }
+    if (target.showPet) {
+      void backend()
+        .setPetVisible(true)
+        .then(setSettings)
+        .catch(toastError("开启桌面宠物显示"))
+    }
+  }
+
   const trimmedQuery = query.trim().toLowerCase()
   const shown =
     trimmedQuery === ""
@@ -208,9 +245,13 @@ export function CharactersPage({
           <div className="mb-4">
             <PetNotice align="center">
               <span className="flex flex-wrap items-center gap-3">
-                <span className="min-w-0 break-words">{notice}</span>
-                <Button variant="outline" size="sm" onClick={onOpenSettings}>
-                  去设置打开
+                <span className="min-w-0 break-words">{notice.text}</span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => enableFromNotice(notice)}
+                >
+                  {notice.actionLabel}
                 </Button>
               </span>
             </PetNotice>
