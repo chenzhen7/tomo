@@ -471,10 +471,10 @@ class MiniMaxI2VProvider(I2VProvider):
     default_model = "MiniMax-H3"
     default_duration = 6
     default_resolution = "768P"
-    preferred_canvas_aspect = "9:16"
-    supported_aspects = ("9:16", "16:9")
+    preferred_canvas_aspect = "adaptive"
+    supported_aspects = ("1:1", "3:4", "4:3")
     key_hint = "https://platform.minimaxi.com（账户管理 → 接口密钥；海外密钥设 MINIMAX_BASE_URL=https://api.minimax.io）"
-    notes = "默认使用当前旗舰 MiniMax-H3（v2 接口，768P/2K、4–15 秒，支持首尾帧闭环）；可用 --model 切到 MiniMax-Hailuo-2.3 等旧模型（走 v1 接口）。为避免正方形输入输出不稳定，画布统一铺在 9:16（目标 1:1 / 3:4 贴底）或 16:9（目标 4:3 居中）纯色幕布内，转码时做越界检测与裁切。"
+    notes = "默认使用当前旗舰 MiniMax-H3（v2 接口，768P/2K、4–15 秒，支持首尾帧闭环）；可用 --model 切到 MiniMax-Hailuo-2.3 等旧模型（走 v1 接口）。"
 
     def _headers(self) -> Dict[str, str]:
         return {"Authorization": f"Bearer {os.environ['MINIMAX_API_KEY'].strip()}"}
