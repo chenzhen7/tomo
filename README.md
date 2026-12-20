@@ -25,12 +25,12 @@ tomo 看着你的 AI Coding Agent 干活，把它的工作变成看得见、听�
 ## 功能
 
 - **支持多家 Agent**：Claude Code、Codex、Cursor、Gemini CLI、GitHub Copilot、opencode、Kimi Code、Qwen Code、Windsurf、TRAE 等。激活/停用角色时自动安装和剥离 hook。
-- **桌面宠物**：透明置顶窗口，九态动画状态机，响应事件、点击与空闲。
+- **桌面宠物**：透明置顶窗口，支持透明 WebM 动态桌宠（多画幅、`extras` 互动动作池）与存量 PetDex 精灵图集，状态机响应事件、点击与空闲，带右键快捷菜单。
 - **事件语音**：按角色给每个抽象事件（任务开始、任务完成、工具失败、请求权限……）绑定音频。
 - **角色聊天**：角色自带人格，支持多会话与长期记忆；可接 OpenAI 兼容、Anthropic、Responses、Ollama 等 Provider。
 - **语音合成（TTS）**：可选语音回复，按角色配置音色。
 - **亲密度**：每个角色独立的关系等级，随使用增长，并反馈进角色 Prompt。
-- **角色包**：角色以 `.zip` 导入导出，格式兼容 [PetDex](docs/contracts/PetDex宠物包格式.md)，与具体 Agent 无关。
+- **角色包**：角色以 `.zip` 导入导出（v5 标准为 [`tomo-webm`](docs/contracts/WebM宠物包格式.md) 透明 WebM 宠物包，兼容存量 [PetDex](docs/contracts/PetDex宠物包格式.md) 包），与具体 Agent 无关。详见[角色包格式](docs/contracts/角色库包格式.md)。
 - **本地优先**：SQLite 存储，无需账号，无遥测。
 
 ## 截图

@@ -104,7 +104,7 @@ my-webm-pet/
 ## 4. 状态分类与缺失回退规则
 
 ### 4.1 状态分类
-> `success` 与 `poke` 共同承接事件映射契约与 PetDex 的 `jumping` 瞬时态：事件源（回合完成、任务完成）播 `success`，点击与空闲小动作播 `poke`；二者不互相回退。
+> `success` 与 `poke` 共同承接事件映射契约与 PetDex 的 `jumping` 瞬时态：事件源（回合完成、任务完成）播 `success`；点击与空闲小动作轮换池为 `[waving, poke, success]`（外加 `extras`），二者在事件回退上不互相替代。
 
 
 - **基础态（循环）**：`idle` / `running` / `waiting` / `review`（可选）

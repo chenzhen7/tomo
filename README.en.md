@@ -25,12 +25,12 @@ It plugs into agents through their native hook systems and receives events over 
 ## Features
 
 - **Works with many agents.** Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, opencode, Kimi Code, Qwen Code, Windsurf, TRAE, and more. Hooks are installed and removed automatically when you activate or deactivate a character.
-- **Desktop pet.** A transparent, always-on-top window driven by a nine-state animation state machine. It reacts to events, clicks, and idleness.
+- **Desktop pet.** A transparent, always-on-top window supporting transparent WebM animations (multi-aspect ratios and an `extras` interaction pool) as well as legacy PetDex sprite sheets, driven by a state machine that reacts to events, clicks, and idleness, with a right-click context menu.
 - **Voice lines.** Bind an audio clip to each abstract event (task started, task completed, tool failed, permission requested, …), per character.
 - **Character chat.** Give a character its own persona, chat in multiple sessions, and let it remember what matters. Supports OpenAI-compatible, Anthropic, Responses, and Ollama providers.
 - **TTS.** Optional voice replies, with per-character voice configuration.
 - **Affinity.** A per-character relationship level that grows with use and feeds back into the character's prompt.
-- **Character packages.** Import and export characters as `.zip` files; the format is a superset of [PetDex](docs/contracts/PetDex宠物包格式.md) and works with any agent.
+- **Character packages.** Import and export characters as `.zip` files (v5 uses the [`tomo-webm`](docs/contracts/WebM宠物包格式.md) transparent WebM format and remains compatible with legacy [PetDex](docs/contracts/PetDex宠物包格式.md) packages), independent of any specific agent. See the [character package format](docs/contracts/角色库包格式.md).
 - **Local-first.** SQLite storage, no account, no telemetry.
 
 ## Screenshots
