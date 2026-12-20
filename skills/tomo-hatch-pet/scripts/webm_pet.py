@@ -498,9 +498,16 @@ def _inspect_foreground_alpha(
 
     max_oob = {"top": 0, "bottom": 0, "left": 0, "right": 0}
     max_edge = {"top": 0, "left": 0, "right": 0}
+    max_bottom = -1
     for idx in range(n_frames):
         buf = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
         alpha = Image.frombytes("L", (iw, ih), buf)
+        inner_mask = alpha.crop((cx0, cy0, cx0 + cw, cy0 + ch)).point(
+            lambda v: 255 if v > OOB_ALPHA_THRESHOLD else 0
+        )
+        inner_bbox = inner_mask.getbbox()
+        if inner_bbox and inner_bbox[3] > max_bottom:
+            max_bottom = inner_bbox[3]
         if crop_mode in ("center_v_square", "center_v_3x4"):
             top_oob = _count_fg(alpha, (0, 0, iw, cy0))
             bottom_oob = _count_fg(alpha, (0, cy0 + ch, iw, ih))
@@ -526,7 +533,14 @@ def _inspect_foreground_alpha(
         if right_edge > max_edge["right"]:
             max_edge["right"] = right_edge
 
-    return {"oob": max_oob, "edge": max_edge, "framesChecked": n_frames}
+    bottom_gap = ch - max_bottom if max_bottom > 0 else 0
+    return {
+        "oob": max_oob,
+        "edge": max_edge,
+        "framesChecked": n_frames,
+        "cropHeight": ch,
+        "bottomGap": bottom_gap,
+    }
 
 
 def cmd_cover(args: argparse.Namespace) -> None:
@@ -651,6 +665,13 @@ def cmd_convert(args: argparse.Namespace) -> None:
     filters.append("format=yuva420p")
     if crop_filter:
         filters.append(crop_filter)
+    trimmed_bottom = 0
+    if target_aspect == "3:4":
+        crop_h = int(inspection.get("cropHeight") or 0)
+        bottom_gap = int(inspection.get("bottomGap") or 0)
+        if bottom_gap >= 2 and crop_h - bottom_gap >= 16:
+            filters.append(f"crop=iw:{crop_h - bottom_gap}:0:0")
+            trimmed_bottom = bottom_gap
     filters.extend([
         f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos",
         f"pad={tw}:{th}:(ow-iw)/2:oh-ih:color=0x00000000",
@@ -681,6 +702,8 @@ def cmd_convert(args: argparse.Namespace) -> None:
         payload["aspect"] = target_aspect
     if has_edge_clip:
         payload["edgeClipped"] = edge_clipped
+    if trimmed_bottom > 0:
+        payload["trimmedBottomPx"] = trimmed_bottom
     print(json.dumps(payload, ensure_ascii=False))
 
 

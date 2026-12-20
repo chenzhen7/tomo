@@ -832,7 +832,7 @@ class I2VProviderTests(unittest.TestCase):
         self.assertIn("左侧", str(ctx2.exception))
         self.assertIn("--aspect 4:3", str(ctx2.exception))
 
-        # 3. 9:16 源 -> 目标 3:4：安全区内容正常垂直居中裁切输出 432x576；顶部/底部越界则拦截
+        # 3. 9:16 源 -> 目标 3:4：安全区内容正常垂直居中裁切输出 432x576 并去掉底部透明留白贴底；顶部/底部越界则拦截
         img_9x16_ok = Image.new("RGB", (360, 640), (0, 255, 0))
         for y in range(180, 460):
             for x in range(120, 240):
@@ -843,6 +843,14 @@ class I2VProviderTests(unittest.TestCase):
             (webm_pet.probe_webm_file(out_9x16_to_3x4)["width"], webm_pet.probe_webm_file(out_9x16_to_3x4)["height"]),
             (432, 576),
         )
+        # 校验底部透明留白已被统一裁掉，前景底边贴齐 y=575
+        raw_3x4 = subprocess.run(
+            [ffmpeg, "-v", "error", "-c:v", "libvpx-vp9", "-i", str(out_9x16_to_3x4), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        frame_3x4 = Image.frombytes("RGBA", (432, 576), raw_3x4)
+        self.assertGreater(frame_3x4.getpixel((216, 574))[3], 128)
 
         img_9x16_oob = Image.new("RGB", (360, 640), (0, 255, 0))
         for y in range(10, 60):
