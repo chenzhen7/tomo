@@ -33,7 +33,12 @@ describe("PetStateMachine", () => {
   /** 让在播的瞬时态按规范表走完，返回归位上报的状态 */
   function playOut(sm: PetStateMachine, ended: PetState[]): PetState {
     const { transient } = sm.getSnapshot()
-    if (transient === null || isExtraActionKey(transient)) {
+    if (
+      transient === null ||
+      isExtraActionKey(transient) ||
+      transient === "poke" ||
+      transient === "success"
+    ) {
       throw new Error("前置条件不成立：当前没有在播的 PetDex 瞬时态")
     }
     vi.advanceTimersByTime(stateDurationMs(transient))
@@ -360,7 +365,7 @@ describe("PetStateMachine", () => {
     expect(ended).toEqual(["idle", "idle"])
   })
 
-  it("WebM 身体：事件源 jumping 播 success，点击源 jumping 播 poke，各自按视频时长归位", () => {
+  it("WebM 身体：事件源 jumping 播 success，点击池包含 waving / poke / success 并各自按视频时长归位", () => {
     const { sm, ended } = setup()
     sm.setBody({
       kind: "webm",
@@ -388,6 +393,11 @@ describe("PetStateMachine", () => {
     expect(ended).toEqual(["idle", "idle"])
     vi.advanceTimersByTime(1)
     expect(ended).toEqual(["idle", "idle", "idle"])
+    expect(sm.handleClick()).toBe("success")
+    vi.advanceTimersByTime(2399)
+    expect(ended).toEqual(["idle", "idle", "idle"])
+    vi.advanceTimersByTime(1)
+    expect(ended).toEqual(["idle", "idle", "idle", "idle"])
   })
 
   it("WebM 缺 success：事件源 jumping 不借用 poke/waving，基础态照常归位", () => {

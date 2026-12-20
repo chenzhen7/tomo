@@ -2,7 +2,6 @@ import { isAbstractEvent, type AbstractEvent } from "../../../src/shared/events"
 import {
   resolveWebmState,
   stateDurationMs,
-  webmStateKeyFor,
   type PetBodyDescriptor,
   type PetState,
 } from "../../../src/shared/pet"
@@ -10,6 +9,7 @@ import {
   IDLE_SILENCE_MS,
   INTERACTION_ACTIONS,
   PET_ACTION,
+  WEBM_INTERACTION_ACTIONS,
   canInterrupt,
   isExtraActionKey,
   nextIdleDelayMs,
@@ -18,7 +18,10 @@ import {
   type PetActionTarget,
   type TransientOrigin,
   type TransientState,
+  type WebmInteractionState,
 } from "../../../src/shared/pet-action"
+
+type ActiveTransient = TransientState | WebmInteractionState | ExtraActionKey
 
 /**
  * 宠物状态机（契约：docs/contracts/事件状态映射契约.md）。
@@ -38,7 +41,7 @@ import {
 
 export class PetStateMachine {
   private base: BaseState = "idle"
-  private transient: TransientState | ExtraActionKey | null = null
+  private transient: ActiveTransient | null = null
   /** 在播瞬时态的成因（`transient === null` 时无意义） */
   private transientOrigin: TransientOrigin = "event"
   /** 当前瞬时态的定时时长（ms），用于 resume() 重锚 */
@@ -189,11 +192,11 @@ export class PetStateMachine {
     return this.displayTarget(next)
   }
 
-  private interactionPool(): readonly (TransientState | ExtraActionKey)[] {
+  private interactionPool(): readonly ActiveTransient[] {
     if (this.body?.kind !== "webm") return INTERACTION_ACTIONS
-    const pool: (TransientState | ExtraActionKey)[] = []
-    for (const s of INTERACTION_ACTIONS) {
-      if (this.body.states[webmStateKeyFor(s, "interaction")]?.length) pool.push(s)
+    const pool: ActiveTransient[] = []
+    for (const s of WEBM_INTERACTION_ACTIONS) {
+      if (this.body.states[s]?.length) pool.push(s)
     }
     for (let i = 0; i < this.body.extras.length; i++) {
       pool.push(`extra:${i}`)
@@ -202,7 +205,7 @@ export class PetStateMachine {
   }
 
   private pickDurationAndVariant(
-    target: TransientState | ExtraActionKey,
+    target: ActiveTransient,
     origin: TransientOrigin,
   ): { durationMs: number; variant: number } {
     if (this.body?.kind === "webm") {
@@ -221,14 +224,14 @@ export class PetStateMachine {
     if (isExtraActionKey(target)) {
       return { durationMs: 1200, variant: 0 }
     }
-    return { durationMs: stateDurationMs(target), variant: 0 }
+    return { durationMs: stateDurationMs(target === "poke" || target === "success" ? "jumping" : target), variant: 0 }
   }
 
   /**
    * 内部状态保留语义态（优先级仍按 `jumping` 比较），下发渲染器时按成因换成 WebM 动作键：
    * 事件源 `jumping` → `success`，点击/空闲源 `jumping` → `poke`。
    */
-  private displayTarget(target: TransientState | ExtraActionKey): PetActionTarget {
+  private displayTarget(target: ActiveTransient): PetActionTarget {
     if (isExtraActionKey(target)) return target
     if (this.body?.kind === "webm") {
       const resolved = resolveWebmState(target, this.body.states, this.transientOrigin)
@@ -273,7 +276,7 @@ export class PetStateMachine {
   }
 
   private startTransient(
-    state: TransientState | ExtraActionKey,
+    state: ActiveTransient,
     origin: TransientOrigin,
     durationMs: number,
     variant: number,
@@ -308,7 +311,7 @@ export class PetStateMachine {
   }
 
   /** 测试/调试快照 */
-  getSnapshot(): { base: BaseState; transient: TransientState | ExtraActionKey | null } {
+  getSnapshot(): { base: BaseState; transient: ActiveTransient | null } {
     return { base: this.base, transient: this.transient }
   }
 }

@@ -57,10 +57,10 @@ describe("WEBM_STATE_KIND", () => {
     expect(WEBM_STATE_LABEL.success).toBe("成功")
   })
 
-  it("WebM 事件之外的来源按拆分后的动作键记录：poke 来自点击/空闲，success 不来自交互", () => {
+  it("WebM 事件之外的来源按拆分后的动作键记录：waving / poke / success 均来自点击/空闲", () => {
     expect(Object.keys(WEBM_INTERACTION_DRIVERS).sort()).toEqual([...WEBM_ALL_STATES].sort())
     expect(WEBM_INTERACTION_DRIVERS.poke).toEqual(["点击宠物", "空闲小动作"])
-    expect(WEBM_INTERACTION_DRIVERS.success).toEqual([])
+    expect(WEBM_INTERACTION_DRIVERS.success).toEqual(["点击宠物", "空闲小动作"])
     expect(WEBM_INTERACTION_DRIVERS.waving).toEqual(["点击宠物", "空闲小动作"])
   })
 })

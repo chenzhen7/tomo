@@ -104,20 +104,23 @@ const INTERACTION_PRIORITY = 1.5
  */
 const IDLE_PRIORITY = 0.5
 
+export type WebmInteractionState = "waving" | "poke" | "success"
+
 /** 该成因下的该状态有多"抢" */
 export function transientPriority(
-  state: TransientState | ExtraActionKey,
+  state: TransientState | WebmInteractionState | ExtraActionKey,
   origin: TransientOrigin,
 ): number {
   if (origin === "interaction") return INTERACTION_PRIORITY
   if (origin === "idle") return IDLE_PRIORITY
   if (isExtraActionKey(state)) return IDLE_PRIORITY
+  if (state === "poke" || state === "success") return TRANSIENT_PRIORITY.jumping
   return TRANSIENT_PRIORITY[state]
 }
 
 /** 一个正在播（或想播）的瞬时态：状态 + 成因，两者共同决定优先级 */
 export interface TransientRef {
-  state: TransientState | ExtraActionKey
+  state: TransientState | WebmInteractionState | ExtraActionKey
   origin: TransientOrigin
 }
 
@@ -146,6 +149,9 @@ export function canInterrupt(current: TransientRef, next: TransientRef): boolean
  * 所以池子小并不显得单调。
  */
 export const INTERACTION_ACTIONS = ["waving", "jumping"] as const satisfies readonly TransientState[]
+
+/** WebM 点击与空闲小动作共用的动作池（含 `success`，不含 `failed`） */
+export const WEBM_INTERACTION_ACTIONS = ["waving", "poke", "success"] as const satisfies readonly WebmInteractionState[]
 
 /**
  * 空闲小动作的静默门槛：距最后一个事件/点击要安静这么久，才算"Agent 真的闲下来了"。
@@ -274,7 +280,7 @@ export const WEBM_INTERACTION_DRIVERS: Record<WebmState, readonly string[]> = {
   review: [],
   waving: ["点击宠物", "空闲小动作"],
   poke: ["点击宠物", "空闲小动作"],
-  success: [],
+  success: ["点击宠物", "空闲小动作"],
   failed: [],
   dragging: ["拖拽宠物"],
 }
