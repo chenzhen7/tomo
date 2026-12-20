@@ -122,34 +122,27 @@ def build_state_prompt(
         raise ValueError(f"[{state}] 缺少动作提示词；请先按 SKILL 步骤 3 设计并写入 prompts.json")
     if cleaned[-1] not in ".!?。！？":
         cleaned += "."
-    bg_text = BG_DESC[bg]
-    bg_hex = BG_HEX[bg]
     frame_rule = (
         "Start and end in the exact pose and framing of the input image."
         if anchored
         else "Start in the exact pose and framing of the input image."
     )
     if aspect in ("3:4", "9:16"):
-        framing_rule = (
-            f"Keep the character full-body at the exact same size, distance, and centered position "
-            f"with even {bg_hex} space above and below, keeping the same proportions, outfit, and art style."
-        )
+        space_desc = "even empty background space above and below"
     elif aspect in ("4:3", "16:9"):
-        framing_rule = (
-            f"Keep the character full-body at the exact same size, distance, and centered position "
-            f"with even {bg_hex} space on the left and right, keeping the same proportions, outfit, and art style."
-        )
+        space_desc = "even empty background space on the left and right"
     else:
-        framing_rule = (
-            f"Keep the character full-body at the exact same size, distance, and centered position "
-            f"with clean {bg_hex} margins on every side, keeping the same proportions, outfit, and art style."
-        )
+        space_desc = "clean empty background margins on every side"
+    framing_rule = (
+        f"Keep the character full-body at the exact same size, distance, and centered position "
+        f"with {space_desc}, keeping the same proportions, outfit, and art style."
+    )
     parts = [
-        f"A completely flat, solid, uniform, fully saturated vivid {bg_text} digital background.",
+        "A completely flat, solid, uniform background, identical to the background of the input image.",
         f"Animate only the exact character from the input image in place: {cleaned}",
         framing_rule,
         f"Locked tripod camera, constant framing. {frame_rule}",
-        f"The entire background stays one exact flat solid, fully saturated pure {bg_hex} color from start to finish.",
+        "Every pixel of the background stays exactly identical to the input image from the first frame to the last frame, constant in color and brightness.",
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())

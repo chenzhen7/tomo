@@ -478,8 +478,8 @@ class I2VProviderTests(unittest.TestCase):
     def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
         action = "gently stretches arms and smiles at the viewer"
         prompt = i2v.build_state_prompt("idle", action, "green")
-        self.assertTrue(prompt.startswith("A completely flat, solid, uniform, fully saturated vivid chroma-key green (#00FF00) digital background."))
-        self.assertIn("stays one exact flat solid, fully saturated pure #00FF00 color", prompt)
+        self.assertTrue(prompt.startswith("A completely flat, solid, uniform background, identical to the background of the input image."))
+        self.assertIn("Every pixel of the background stays exactly identical to the input image from the first frame to the last frame, constant in color and brightness.", prompt)
         self.assertIn("Locked tripod camera", prompt)
         self.assertIn("full-body at the exact same size, distance, and centered position", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
@@ -490,9 +490,10 @@ class I2VProviderTests(unittest.TestCase):
             self.assertNotIn(phrase, lowered)
 
         blue_prompt = i2v.build_state_prompt("idle", action, "blue")
-        self.assertIn("chroma-key blue (#0000FF)", blue_prompt)
-        self.assertIn("stays one exact flat solid, fully saturated pure #0000FF color", blue_prompt)
+        self.assertEqual(blue_prompt, prompt)
         self.assertNotIn("green", blue_prompt)
+        self.assertNotIn("blue", blue_prompt)
+        self.assertNotIn("#00", blue_prompt)
         self.assertLessEqual(len(prompt), i2v_providers.get_provider("veo").max_prompt_chars)
 
         failed_prompt = i2v.build_state_prompt("failed", "slumps down and sighs", "green", anchored=False)
@@ -501,15 +502,15 @@ class I2VProviderTests(unittest.TestCase):
 
         tall_prompt = i2v.build_state_prompt("success", "does a joyful high hop", "green", aspect="3:4")
         self.assertIn("centered position", tall_prompt)
-        self.assertIn("space above and below", tall_prompt)
+        self.assertIn("even empty background space above and below", tall_prompt)
         self.assertNotIn("bottom standing position", tall_prompt)
 
         veo_tall_prompt = i2v.build_state_prompt("idle", "calm breathing", "blue", aspect="9:16")
-        self.assertIn("space above and below", veo_tall_prompt)
+        self.assertIn("even empty background space above and below", veo_tall_prompt)
         self.assertNotIn("margins on every side", veo_tall_prompt)
 
         wide_prompt = i2v.build_state_prompt("extra-roll", "rolls sideways happily", "green", aspect="4:3")
-        self.assertIn("left and right", wide_prompt)
+        self.assertIn("even empty background space on the left and right", wide_prompt)
         self.assertIn("centered position", wide_prompt)
 
         for p in (tall_prompt, wide_prompt):

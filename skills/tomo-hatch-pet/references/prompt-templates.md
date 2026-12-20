@@ -49,7 +49,7 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 - `idle`、`poke`、`success`、`waving`、`failed` 及其变体共用 `base.png`；
 - 其余状态（`running`、`waiting`、`dragging`、`review`、`extra-*`）及其每个 `-N` 变体各自使用 `<work>/bases/<state>.png`。
 
-以 `base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行 `<py> <skill>/scripts/i2v.py sheet --work <work>` 输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字），主动调用系统默认程序打开总览图和单张基准图交给用户确认。
+以 `base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行 `<py> <skill>/scripts/i2v.py sheet --work <work>` 输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字），把单张基准图和总览图展示给用户确认。
 
 ## 二、动作提示词
 
