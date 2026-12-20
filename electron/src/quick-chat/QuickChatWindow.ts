@@ -48,8 +48,7 @@ export class QuickChatWindow {
     })
     if (!this.ready) return
     this.flush()
-    win.show()
-    win.focus()
+    this.showWindow(win)
   }
 
   hide() {
@@ -90,6 +89,14 @@ export class QuickChatWindow {
     this.win.webContents.send(IPC.quickChatOpenState, this.pending)
   }
 
+  /** 与 PetWindow 同处 screen-saver 层级；每次显示前重新置顶，避免被桌宠盖住 */
+  private showWindow(win: BrowserWindow) {
+    win.setAlwaysOnTop(true, "screen-saver")
+    win.moveTop()
+    win.show()
+    win.focus()
+  }
+
   private ensureWindow(): BrowserWindow {
     if (this.win) return this.win
     const win = new BrowserWindow({
@@ -115,6 +122,8 @@ export class QuickChatWindow {
       },
     })
     this.win = win
+    win.setAlwaysOnTop(true, "screen-saver")
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
 
     win.on("blur", () => {
       if (this.isQuitting()) return
@@ -144,8 +153,7 @@ export class QuickChatWindow {
       // 加载期间用户可能已经关闭：pending 已清空就不再显示
       if (this.pending === null || win.isDestroyed()) return
       this.flush()
-      win.show()
-      win.focus()
+      this.showWindow(win)
     })
 
     if (!app.isPackaged) {
