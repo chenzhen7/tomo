@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { Alert02Icon, InformationCircleIcon } from "@hugeicons/core-free-icons"
+import { Alert02Icon, InformationCircleIcon, Loading03Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { PetPreview } from "@/components/pet-preview"
@@ -163,6 +163,9 @@ const WEBM_STAGE_BOX_STYLE: Record<WebmAspectRatio, React.CSSProperties> = {
  * 方形等比基准展台（契约：docs/contracts/WebM宠物包格式.md §3）。
  * 1:1 占 75%×75%、3:4 占 75%×100%、4:3 占 100%×75%，均底边居中对齐，
  * 切换三种画幅时人物站姿大小与脚底基线恒定。
+ *
+ * 切换视频时在 `onLoadedData` 解码出首帧前显示通用 loading，不叠加双视频，
+ * 避免残影、闪烁封面图或空白帧。
  */
 export function WebmStage({
   videoUrl,
@@ -181,45 +184,50 @@ export function WebmStage({
 }) {
   const knownAspect =
     width && height ? classifyWebmAspect({ width, height }) : null
-  const [metaAspect, setMetaAspect] = React.useState<{
+  const [loaded, setLoaded] = React.useState<{
     url: string
-    aspect: WebmAspectRatio
+    aspect: WebmAspectRatio | null
   } | null>(null)
+
+  const isReady = Boolean(videoUrl && loaded?.url === videoUrl)
   const resolvedAspect: WebmAspectRatio =
-    knownAspect ??
-    (metaAspect && metaAspect.url === videoUrl ? metaAspect.aspect : "1:1")
-  const mediaReady =
-    !videoUrl || knownAspect !== null || (metaAspect !== null && metaAspect.url === videoUrl)
+    knownAspect ?? (isReady ? loaded?.aspect : null) ?? "1:1"
 
   return (
     <div className={cn("relative shrink-0 overflow-visible", className)}>
       {videoUrl ? (
-        <video
-          key={videoUrl}
-          src={videoUrl}
-          poster={posterUrl ?? undefined}
-          muted
-          loop
-          autoPlay
-          playsInline
-          onLoadedMetadata={(e) => {
-            const v = e.currentTarget
-            if (v.videoWidth > 0 && v.videoHeight > 0) {
-              const detected = classifyWebmAspect({
-                width: v.videoWidth,
-                height: v.videoHeight,
-              })
-              if (detected) {
-                setMetaAspect({ url: videoUrl, aspect: detected })
-              }
-            }
-          }}
-          style={WEBM_STAGE_BOX_STYLE[resolvedAspect]}
-          className={cn(
-            "absolute bottom-0 left-1/2 -translate-x-1/2 object-contain transition-opacity duration-75",
-            mediaReady ? "opacity-100" : "opacity-0",
-          )}
-        />
+        <>
+          <video
+            key={videoUrl}
+            src={videoUrl}
+            muted
+            loop
+            autoPlay
+            playsInline
+            onLoadedData={(e) => {
+              const v = e.currentTarget
+              const detected =
+                v.videoWidth > 0 && v.videoHeight > 0
+                  ? classifyWebmAspect({ width: v.videoWidth, height: v.videoHeight })
+                  : null
+              setLoaded({ url: videoUrl, aspect: detected })
+            }}
+            style={WEBM_STAGE_BOX_STYLE[resolvedAspect]}
+            className={cn(
+              "absolute bottom-0 left-1/2 -translate-x-1/2 object-contain",
+              isReady ? "visible" : "invisible",
+            )}
+          />
+          {!isReady ? (
+            <div
+              role="status"
+              aria-label="动作加载中"
+              className="absolute inset-0 flex items-center justify-center text-muted-foreground"
+            >
+              <HugeiconsIcon icon={Loading03Icon} className="size-5 animate-spin" />
+            </div>
+          ) : null}
+        </>
       ) : posterUrl ? (
         <img
           src={posterUrl}
