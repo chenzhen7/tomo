@@ -12,7 +12,8 @@ description: Create transparent tomo-webm desktop pets (`cover.webp` + `states/*
 
 ## 核心规则
 
-- **禁止擅自重试**：生成过程中第一次失败或效果不合格（图片、视频）时，必须把失败的图或视频展示给用户；未经用户明确同意，禁止重新生成第二次或自动重抽，避免额度被额外扣减。
+- **禁止擅自重试**：生成过程中第一次失败或效果不合格（图片、视频）时，必须主动打开失败的图或视频展示给用户；未经用户明确同意，禁止重新生成第二次或自动重抽，避免额度被额外扣减。
+- **主动打开产物供确认**：每当需要用户确认图片或视频（如 `base.png`、`bases/<state>.png`、`bases/contact-sheet.png`、`cover.webp`、`states/*.webm` 及失败产物）时，必须直接调用系统默认程序打开文件（Windows：`start "" "<路径>"` 或 `Invoke-Item "<路径>"`；macOS：`open "<路径>"`；Linux：`xdg-open "<路径>"`），不要只发路径让用户自己打开；打开后再附上路径和确认项。
 - **正负向词隔离**：正向提示词只写肯定句；负向词仅通过 `--negative-prompt` 单独传给支持的后端，绝不拼进正向词。每个状态的动作词写入 `<work>/prompts.json`，缺失直接报错。
 - **首尾帧锁定基准帧**：除 `failed` 仅传首帧外，所有动作首尾帧都等于自己的基准帧；缺少 `bases/<state>.png` 直接报错。
 - 参考文档：`references/style-presets.md`（风格预设与头身比例锁）、`references/prompt-templates.md`（基准图与动作提示词模板）、`references/specs.md`（资产规格、时长与脚本细节）、`references/providers.md`（后端、中转与插件）。
@@ -20,8 +21,8 @@ description: Create transparent tomo-webm desktop pets (`cover.webp` + `states/*
 ## 制作流程
 
 1. **检查后端**：`<py> <skill>/scripts/i2v.py check`，按 `references/providers.md` 选定用户已配置 Key 的后端。
-2. **准备基准图**：先按 `references/style-presets.md` 让用户选定风格预设；再按 `references/prompt-templates.md` 的通用基准图模板写 `<work>/base-prompt.md`，得到主体完整、正微侧立姿、透明底的全身图 `<work>/base.png`（即 `idle` 基准帧），并同步留存到角色目录 `characters/<角色名>/base.png`；来源可为用户提供、Agent 内置图像工具，或 `<skill>/vendor/image_gen.py`（`generate` / `edit`，见 `--help`）。
-3. **确认设计并生成基准帧**：按 `references/prompt-templates.md` 与用户确认每个状态的动作、姿势与画幅（默认 `1:1`，跳跃/悬空建议 `3:4`，横向大动作可选 `4:3`），写入 `<work>/prompts.json` 与 `<work>/base-prompts/<state>.md`；以 `base.png` 为源编辑生成 `<work>/bases/<state>.png`，运行 `<py> <skill>/scripts/i2v.py sheet --work <work>`，把基准图与总览图（含各状态画幅标签）交给用户确认。
-4. **试跑 `idle`**：`<py> <skill>/scripts/i2v.py generate --base <work>/base.png --work <work> --provider <后端ID>`，展示 `cover.webp` 与 `states/idle.webm` 给用户确认。可用 `--dry-run` 预览最终提示词与画幅；临时覆盖画幅加 `--aspect {1:1,3:4,4:3}`；角色主色含亮绿时加 `--bg blue`。
+2. **准备基准图**：先按 `references/style-presets.md` 让用户选定风格预设；再按 `references/prompt-templates.md` 的通用基准图模板写 `<work>/base-prompt.md`，得到主体完整、正微侧立姿、透明底的全身图 `<work>/base.png`（即 `idle` 基准帧），并同步留存到角色目录 `characters/<角色名>/base.png`；来源可为用户提供、Agent 内置图像工具，或 `<skill>/vendor/image_gen.py`（`generate` / `edit`，见 `--help`）。生成后主动打开 `base.png` 供用户确认。
+3. **确认设计并生成基准帧**：按 `references/prompt-templates.md` 与用户确认每个状态的动作、姿势与画幅（默认 `1:1`，跳跃/悬空建议 `3:4`，横向大动作可选 `4:3`），写入 `<work>/prompts.json` 与 `<work>/base-prompts/<state>.md`；以 `base.png` 为源编辑生成 `<work>/bases/<state>.png`，运行 `<py> <skill>/scripts/i2v.py sheet --work <work>`，主动打开基准图与总览图（含各状态画幅标签）交给用户确认。
+4. **试跑 `idle`**：`<py> <skill>/scripts/i2v.py generate --base <work>/base.png --work <work> --provider <后端ID>`，主动打开 `cover.webp` 与 `states/idle.webm` 交给用户确认。可用 `--dry-run` 预览最终提示词与画幅；临时覆盖画幅加 `--aspect {1:1,3:4,4:3}`；角色主色含亮绿时加 `--bg blue`。
 5. **批量与重抽**：用户确认 `idle` 后加 `--all` 生成剩余核心动作（已成功的自动跳过）。经用户同意后，重抽单条加 `--states <state> --force`；新增 `extra-*.webm` 用 `--states extra-<name>`。外部生成的视频用 `webm_pet.py cover` / `convert` 转码进 `<work>/states/`。
 6. **校验落盘**：`<py> <skill>/scripts/webm_pet.py package --source-dir <work> --out-dir characters/<角色名> --name "<角色名>"`，并确保基准图 `base.png`（及需要复用的 `bases/`）位于 `characters/<角色名>/` 下；`bases/` 与 `states/*.webm` 不加入 git。
