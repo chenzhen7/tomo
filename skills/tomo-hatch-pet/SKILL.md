@@ -12,6 +12,7 @@ description: Create transparent tomo-webm desktop pets (`cover.webp` + `states/*
 
 ## 核心规则
 
+- **中文提示词**：选定中国厂商视频后端（`minimax` / `wan` / `kling`）时，将视频提示词（含 `prompts.json` 中的动作词）翻译为中文后再生成。
 - **禁止擅自重试**：生成过程中第一次失败或效果不合格（图片、视频）时，必须把失败的图或视频展示给用户；未经用户明确同意，禁止重新生成第二次或自动重抽，避免额度被额外扣减。
 - **正负向词隔离**：正向提示词只写肯定句；负向词仅通过 `--negative-prompt` 单独传给支持的后端，绝不拼进正向词。每个状态的动作词写入 `<work>/prompts.json`，缺失直接报错。
 - **首尾帧锁定基准帧**：除 `failed` 仅传首帧外，所有动作首尾帧都等于自己的基准帧；缺少 `bases/<state>.png` 直接报错。
