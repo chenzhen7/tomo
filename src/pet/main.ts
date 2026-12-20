@@ -10,7 +10,7 @@ import "@fontsource/zcool-kuaile/chinese-simplified-400.css"
 import "lxgw-wenkai-screen-webfont/lxgwwenkaiscreenr.css"
 
 import { loadPetSheet } from "@/lib/pet-sheet"
-import { drawBubbleShape } from "@/pet/bubble"
+import { bubbleAnchorHeight, detectHeadTopRow, drawBubbleShape } from "@/pet/bubble"
 import { clearLowAlpha, isPetAlpha, outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
 import { bubbleDurationMs } from "@/shared/bubble-duration"
 import { createPetToolbar } from "@/pet/toolbar"
@@ -54,6 +54,24 @@ const ctx = canvas.getContext("2d")!
 // 合成器对整张 canvas 的 CSS 缩小只有一次 2×2 双线性 blit（没有 mip 链），3× 图集缩到 1×
 // 时细线会被漏采，边缘出现随动画游走的毛刺。
 let layout = petLayout()
+/** 当前身体渲染引擎模式 */
+let bodyMode: "petdex" | "webm" | null = null
+let measuredHeadRatio: number | null = null
+
+function applyBubbleAnchor() {
+  const anchor =
+    bodyMode === "webm"
+      ? bubbleAnchorHeight(
+          measuredHeadRatio,
+          layout.bodySize.height,
+          layout.stageSize.height,
+        )
+      : layout.bodySize.height
+  document.documentElement.style.setProperty(
+    "--pet-bubble-anchor-height",
+    `${anchor}px`,
+  )
+}
 
 function applyLayout() {
   const { bodySize, bodyOffset, stageSize, stageOffset } = layout
@@ -68,6 +86,7 @@ function applyLayout() {
   style.setProperty("--pet-stage-width", `${stageSize.width}px`)
   style.setProperty("--pet-stage-height", `${stageSize.height}px`)
   style.setProperty("--pet-bubble-width", `${PET_BUBBLE_WIDTH}px`)
+  applyBubbleAnchor()
 }
 applyLayout()
 document.documentElement.style.setProperty(
@@ -292,8 +311,6 @@ function setBubble(
 // 先用默认外观上色，避免设置到达前第一条气泡是无样式的裸盒；后续由主进程推送覆盖
 applyBubbleAppearance(appearance)
 
-/** 当前身体渲染引擎模式 */
-let bodyMode: "petdex" | "webm" | null = null
 /** PetDex 图集与帧几何；未就绪时为 null */
 let sheet: HTMLImageElement | ImageBitmap | null = null
 let geo: SheetGeometry | null = null
@@ -304,6 +321,7 @@ const webmVideoPool = new Map<string, HTMLVideoElement>()
 let activeVideo: HTMLVideoElement | null = null
 let activeVideoRvfcId: number | null = null
 let webmHitData: ImageData | null = null
+let headMeasureVideo: HTMLVideoElement | null = null
 let sourceGeneration = 0
 
 let currentState: PetActionTarget = "idle"
@@ -432,6 +450,8 @@ function clearWebmEngine() {
   activeVideo = null
   webmBody = null
   webmHitData = null
+  headMeasureVideo = null
+  measuredHeadRatio = null
   crossfadePending = false
   crossfadeStartedAt = null
   hasPaintedWebmFrame = false
@@ -688,10 +708,11 @@ function drawCompositeWithOutline(inset: number) {
   ctx.drawImage(artCanvas, 0, 0)
 }
 
-function stripLowAlpha(target: CanvasRenderingContext2D) {
+function stripLowAlpha(target: CanvasRenderingContext2D): Uint8ClampedArray {
   const image = target.getImageData(0, 0, target.canvas.width, target.canvas.height)
   clearLowAlpha(image.data)
   target.putImageData(image, 0, 0)
+  return image.data
 }
 
 function paintWebmFrame(video: HTMLVideoElement) {
@@ -707,7 +728,14 @@ function paintWebmFrame(video: HTMLVideoElement) {
       ? 1
       : Math.min(1, Math.max(0, (performance.now() - crossfadeStartedAt) / WEBM_CROSSFADE_MS))
   drawAlignedWebmVideo(artCtx, video, inset)
-  stripLowAlpha(artCtx)
+  const pixels = stripLowAlpha(artCtx)
+  if (measuredHeadRatio === null && video === headMeasureVideo && artCanvas.height > 0) {
+    const topRow = detectHeadTopRow(pixels, artCanvas.width, artCanvas.height)
+    if (topRow !== null) {
+      measuredHeadRatio = (artCanvas.height - topRow) / artCanvas.height
+      applyBubbleAnchor()
+    }
+  }
   if (t < 1) {
     // 先把新帧（含描边）画到 nextFrameCanvas，再用 lighter 按 (1-e, e) 线性混合：
     // 重叠区 alpha 恒为 1，不会让白色描边从半透明身体后面透出闪白，也不会给残影肢体叠白底。
@@ -805,6 +833,8 @@ async function setSource(source: string | PetBodyDescriptor) {
       return
     }
     const firstVideo = getOrCreateVideo(firstUrl)
+    headMeasureVideo = firstVideo
+    applyBubbleAnchor()
     try {
       await new Promise<void>((resolve, reject) => {
         if (firstVideo.readyState >= 2) {
@@ -847,6 +877,7 @@ async function setSource(source: string | PetBodyDescriptor) {
   const url = typeof source === "string" ? source : source.sheetUrl
   clearWebmEngine()
   bodyMode = "petdex"
+  applyBubbleAnchor()
   try {
     const loaded = await loadPetSheet(url, "sheet", { pixelAccess: true })
     if (gen !== sourceGeneration) return

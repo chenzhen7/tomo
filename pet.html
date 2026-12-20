@@ -21,13 +21,14 @@
         z-index: 1;
         display: block;
       }
-      /* 气泡固定在 1:1 站姿头顶上方 6px，z-index 高于宠物防止高跳遮挡台词 */
+      /* 气泡锚定在角色头顶上方，z-index 高于宠物防止高跳遮挡台词 */
       #bubble {
+        --pet-bubble-gap: 6px;
         position: absolute;
         left: calc(var(--pet-body-x) + (var(--pet-body-width) - var(--pet-bubble-width)) / 2);
         width: var(--pet-bubble-width);
         bottom: calc(
-          var(--pet-toolbar-lane, 0px) + var(--pet-body-height, 208px) + 6px
+          var(--pet-toolbar-lane, 0px) + var(--pet-bubble-anchor-height, var(--pet-body-height, 208px)) + var(--pet-bubble-gap)
         );
         z-index: 2;
         display: flex;
@@ -35,6 +36,19 @@
         opacity: 0;
         transition: opacity 120ms ease;
         pointer-events: none;
+      }
+      /* 有向下伸出尾巴/尖刺的样式补偿底边间距，避免戳到头顶 */
+      #bubble.style-comic {
+        --pet-bubble-gap: 16px;
+      }
+      #bubble.style-comic.tone-error {
+        --pet-bubble-gap: 12px;
+      }
+      #bubble.style-comic.tone-pending {
+        --pet-bubble-gap: 18px;
+      }
+      #bubble.style-soft {
+        --pet-bubble-gap: 10px;
       }
       #bubble.visible {
         opacity: 1;

@@ -5,6 +5,7 @@
  *   normal → 圆泡 + 话尾    error → 爆炸框    ask → 圆泡 + 「?!」    pending → 思考云
  * 只画轮廓，不碰文字；文字由 pet.html 叠在形状之上。几何函数保持纯函数，便于单测。
  */
+import { PET_ALPHA_MIN } from "@/pet/outline"
 import type { PetBubbleTone } from "@/shared/pet"
 
 const SVG_NS = "http://www.w3.org/2000/svg"
@@ -144,6 +145,48 @@ function element(tag: string, attrs: Record<string, string>): SVGElement {
   for (const [key, value] of Object.entries(attrs))
     node.setAttribute(key, value)
   return node
+}
+
+/**
+ * 扫描画布 RGBA 像素，找到角色头顶所在的 Y 行（跳过孤立低透明噪点）。
+ * 未找到有效像素时返回 null。
+ */
+export function detectHeadTopRow(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  minAlpha = PET_ALPHA_MIN,
+  minRowPixels = 3,
+): number | null {
+  if (width <= 0 || height <= 0) return null
+  for (let y = 0; y < height; y++) {
+    let count = 0
+    const rowOffset = y * width * 4
+    for (let x = 0; x < width; x++) {
+      if ((data[rowOffset + x * 4 + 3] ?? 0) > minAlpha) {
+        count++
+        if (count >= minRowPixels) return y
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 把归一化头顶高度比例（距画布底边占舞台高的比例）换算成气泡锚点高度（CSS px）。
+ * 下限钳制在基准框高度的 35%，防止异常稀疏帧把气泡压到角色脸上。
+ */
+export function bubbleAnchorHeight(
+  headHeightRatio: number | null,
+  bodyHeight: number,
+  stageHeight: number,
+): number {
+  if (headHeightRatio === null || !Number.isFinite(headHeightRatio)) {
+    return bodyHeight
+  }
+  const minHeight = Math.round(bodyHeight * 0.35)
+  const raw = Math.round(headHeightRatio * stageHeight)
+  return Math.max(minHeight, Math.min(stageHeight, raw))
 }
 
 function polygon(points: string, attrs: Record<string, string>): SVGElement {
