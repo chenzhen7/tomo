@@ -87,9 +87,10 @@ class I2VProviderTests(unittest.TestCase):
         self.assertEqual((w34, h34), (720, 960))
         with Image.open(out_3x4) as im:
             self.assertEqual(im.getpixel((0, 0)), (0, 0, 255))
-            # 1:1 内画布贴底放在 (0, 240)，脚底紧贴 y=959
-            self.assertEqual(im.getpixel((360, 239)), (0, 0, 255))
-            self.assertEqual(im.getpixel((360, 959)), (220, 80, 90))
+            # 1:1 内画布垂直居中放在 (0, 120)，上下各留 120px 纯幕布
+            self.assertEqual(im.getpixel((360, 119)), (0, 0, 255))
+            self.assertEqual(im.getpixel((360, 839)), (220, 80, 90))
+            self.assertEqual(im.getpixel((360, 959)), (0, 0, 255))
 
         out_4x3 = self.tmp / "canvas-4x3.png"
         w43, h43 = i2v.prepare_i2v_canvas(self.img_path, out_4x3, bg="green", margin=0.08, target_aspect="4:3")
@@ -97,7 +98,7 @@ class I2VProviderTests(unittest.TestCase):
         with Image.open(out_4x3) as im:
             self.assertEqual(im.getpixel((60, 360)), (0, 255, 0))
             self.assertEqual(im.getpixel((900, 360)), (0, 255, 0))
-            # 水平居中放在 (120, 0)，脚底贴底 y=719
+            # 水平居中放在 (120, 0)，内画布底边 y=719
             self.assertEqual(im.getpixel((480, 719)), (220, 80, 90))
 
         out_9x16 = self.tmp / "canvas-9x16.png"
@@ -105,9 +106,10 @@ class I2VProviderTests(unittest.TestCase):
         self.assertEqual((w2, h2), (720, 1280))
         with Image.open(out_9x16) as im:
             self.assertEqual(im.getpixel((0, 0)), (0, 0, 255))
-            # 1:1 内画布贴底放在 (0, 560)，顶部 560px 为纯幕布，脚底紧贴 y=1279
-            self.assertEqual(im.getpixel((360, 559)), (0, 0, 255))
-            self.assertEqual(im.getpixel((360, 1279)), (220, 80, 90))
+            # 1:1 内画布垂直居中放在 (0, 280)，上下各留 280px 纯幕布
+            self.assertEqual(im.getpixel((360, 279)), (0, 0, 255))
+            self.assertEqual(im.getpixel((360, 999)), (220, 80, 90))
+            self.assertEqual(im.getpixel((360, 1279)), (0, 0, 255))
 
         out_16x9 = self.tmp / "canvas-16x9.png"
         w3, h3 = i2v.prepare_i2v_canvas(self.img_path, out_16x9, bg="green", margin=0.08, target_aspect="16:9")
@@ -476,10 +478,10 @@ class I2VProviderTests(unittest.TestCase):
     def test_build_state_prompt_is_positive_only_and_within_limit(self) -> None:
         action = "gently stretches arms and smiles at the viewer"
         prompt = i2v.build_state_prompt("idle", action, "green")
-        self.assertTrue(prompt.startswith("Static locked-off shot on a completely uniform, flat solid chroma-key green (#00FF00)"))
-        self.assertIn("unlit, flat, motionless #00FF00 solid color", prompt)
-        self.assertIn("fixed tripod", prompt)
-        self.assertIn("full-body at the same size and distance", prompt)
+        self.assertTrue(prompt.startswith("A completely flat, solid, uniform, fully saturated vivid chroma-key green (#00FF00) digital background."))
+        self.assertIn("stays one exact flat solid, fully saturated pure #00FF00 color", prompt)
+        self.assertIn("Locked tripod camera", prompt)
+        self.assertIn("full-body at the exact same size, distance, and centered position", prompt)
         self.assertIn("same proportions, outfit, and art style", prompt)
         self.assertIn("Start and end in the exact pose", prompt)
         self.assertIn(action, prompt)
@@ -489,7 +491,7 @@ class I2VProviderTests(unittest.TestCase):
 
         blue_prompt = i2v.build_state_prompt("idle", action, "blue")
         self.assertIn("chroma-key blue (#0000FF)", blue_prompt)
-        self.assertIn("unlit, flat, motionless #0000FF solid color", blue_prompt)
+        self.assertIn("stays one exact flat solid, fully saturated pure #0000FF color", blue_prompt)
         self.assertNotIn("green", blue_prompt)
         self.assertLessEqual(len(prompt), i2v_providers.get_provider("veo").max_prompt_chars)
 
@@ -498,13 +500,17 @@ class I2VProviderTests(unittest.TestCase):
         self.assertNotIn("Start and end", failed_prompt)
 
         tall_prompt = i2v.build_state_prompt("success", "does a joyful high hop", "green", aspect="3:4")
-        self.assertIn("bottom standing position", tall_prompt)
-        self.assertIn("space above", tall_prompt)
-        self.assertNotIn("centered with clean", tall_prompt)
+        self.assertIn("centered position", tall_prompt)
+        self.assertIn("space above and below", tall_prompt)
+        self.assertNotIn("bottom standing position", tall_prompt)
+
+        veo_tall_prompt = i2v.build_state_prompt("idle", "calm breathing", "blue", aspect="9:16")
+        self.assertIn("space above and below", veo_tall_prompt)
+        self.assertNotIn("margins on every side", veo_tall_prompt)
 
         wide_prompt = i2v.build_state_prompt("extra-roll", "rolls sideways happily", "green", aspect="4:3")
         self.assertIn("left and right", wide_prompt)
-        self.assertIn("centered standing position", wide_prompt)
+        self.assertIn("centered position", wide_prompt)
 
         for p in (tall_prompt, wide_prompt):
             low = p.lower()
@@ -649,10 +655,12 @@ class I2VProviderTests(unittest.TestCase):
         )
         self.assertFalse(failed["loopFrame"])
         self.assertEqual(failed["targetAspect"], "1:1")
-        # Veo 仅支持 9:16/16:9，目标 1:1 自动按 9:16 贴底准备画布
+        # Veo 仅支持 9:16/16:9，目标 1:1 自动按 9:16 居中准备画布，提示词按实际 canvasAspect 生成
         self.assertEqual(failed["canvasAspect"], "9:16")
         self.assertEqual(failed["baseFrame"], str(self.img_path))
         self.assertIn("Start in the exact pose", failed["prompt"])
+        self.assertIn("space above and below", failed["prompt"])
+        self.assertNotIn("margins on every side", failed["prompt"])
         with self.assertRaises(ValueError):
             i2v._run_one_state(
                 "running",
@@ -713,7 +721,7 @@ class I2VProviderTests(unittest.TestCase):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.skipTest("ffmpeg 未安装")
-        # 构造贴底 9:16 蓝底人物图 -> 0.5s 测试 mp4 -> convert --aspect 1:1 底对齐裁切闭环
+        # 构造居中 9:16 蓝底人物图 -> 0.5s 测试 mp4 -> convert --aspect 1:1 垂直居中裁切闭环
         canvas = self.tmp / "blue-9x16.png"
         i2v.prepare_i2v_canvas(self.img_path, canvas, bg="blue", margin=0.08, target_aspect="9:16")
         raw_mp4 = self.tmp / "raw-blue.mp4"
@@ -821,9 +829,9 @@ class I2VProviderTests(unittest.TestCase):
         self.assertIn("左侧", str(ctx2.exception))
         self.assertIn("--aspect 4:3", str(ctx2.exception))
 
-        # 3. 9:16 源 -> 目标 3:4：安全区内容正常底对齐裁切输出 432x576；顶部越界则拦截
+        # 3. 9:16 源 -> 目标 3:4：安全区内容正常垂直居中裁切输出 432x576；顶部/底部越界则拦截
         img_9x16_ok = Image.new("RGB", (360, 640), (0, 255, 0))
-        for y in range(260, 580):
+        for y in range(180, 460):
             for x in range(120, 240):
                 img_9x16_ok.putpixel((x, y), (220, 80, 90))
         out_9x16_to_3x4 = self.tmp / "crop-9x16-to-3x4.webm"
@@ -834,12 +842,20 @@ class I2VProviderTests(unittest.TestCase):
         )
 
         img_9x16_oob = Image.new("RGB", (360, 640), (0, 255, 0))
-        for y in range(20, 100):
+        for y in range(10, 60):
             for x in range(120, 240):
                 img_9x16_oob.putpixel((x, y), (220, 80, 90))
         with self.assertRaises(ValueError) as ctx3:
             _convert(_make_mp4(img_9x16_oob, "oob-9x16"), self.tmp / "oob-9x16-to-3x4.webm", "3:4")
         self.assertIn("顶部", str(ctx3.exception))
+
+        img_9x16_oob_bot = Image.new("RGB", (360, 640), (0, 255, 0))
+        for y in range(580, 630):
+            for x in range(120, 240):
+                img_9x16_oob_bot.putpixel((x, y), (220, 80, 90))
+        with self.assertRaises(ValueError) as ctx3b:
+            _convert(_make_mp4(img_9x16_oob_bot, "oob-9x16-bot"), self.tmp / "oob-9x16-bot-to-3x4.webm", "3:4")
+        self.assertIn("底部", str(ctx3b.exception))
 
         # 4. 16:9 源 -> 目标 4:3：安全区内容正常居中裁切输出 576x432；左右越界则拦截
         img_16x9_ok = Image.new("RGB", (640, 360), (0, 255, 0))

@@ -478,13 +478,13 @@ def _inspect_foreground_alpha(
     if n_frames == 0:
         return {"oob": {}, "edge": {"top": 0, "left": 0, "right": 0}, "framesChecked": 0}
 
-    if crop_mode == "bottom_square":
-        cx0, cy0, cw, ch = 0, ih - iw, iw, iw
+    if crop_mode == "center_v_square":
+        cx0, cy0, cw, ch = 0, (ih - iw) // 2, iw, iw
     elif crop_mode == "center_square":
         cx0, cy0, cw, ch = (iw - ih) // 2, 0, ih, ih
-    elif crop_mode == "bottom_3x4":
+    elif crop_mode == "center_v_3x4":
         ch = min(ih, iw * 4 // 3)
-        cx0, cy0, cw = 0, ih - ch, iw
+        cx0, cy0, cw = 0, (ih - ch) // 2, iw
     elif crop_mode == "center_4x3":
         cw = min(iw, ih * 4 // 3)
         cx0, cy0, ch = (iw - cw) // 2, 0, ih
@@ -496,15 +496,18 @@ def _inspect_foreground_alpha(
     border_x = min(border_x, cw)
     border_y = min(border_y, ch)
 
-    max_oob = {"top": 0, "left": 0, "right": 0}
+    max_oob = {"top": 0, "bottom": 0, "left": 0, "right": 0}
     max_edge = {"top": 0, "left": 0, "right": 0}
     for idx in range(n_frames):
         buf = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
         alpha = Image.frombytes("L", (iw, ih), buf)
-        if crop_mode in ("bottom_square", "bottom_3x4"):
+        if crop_mode in ("center_v_square", "center_v_3x4"):
             top_oob = _count_fg(alpha, (0, 0, iw, cy0))
+            bottom_oob = _count_fg(alpha, (0, cy0 + ch, iw, ih))
             if top_oob > max_oob["top"]:
                 max_oob["top"] = top_oob
+            if bottom_oob > max_oob["bottom"]:
+                max_oob["bottom"] = bottom_oob
         elif crop_mode in ("center_square", "center_4x3"):
             left_oob = _count_fg(alpha, (0, 0, cx0, ih))
             right_oob = _count_fg(alpha, (cx0 + cw, 0, iw, ih))
@@ -574,14 +577,14 @@ def cmd_convert(args: argparse.Namespace) -> None:
     crop_mode: Optional[str] = None
     crop_filter: Optional[str] = None
     if target_aspect == "1:1" and src_aspect in ("3:4", "9:16"):
-        crop_mode = "bottom_square"
-        crop_filter = "crop=iw:iw:0:ih-iw"
+        crop_mode = "center_v_square"
+        crop_filter = "crop=iw:iw:0:(ih-iw)/2"
     elif target_aspect == "1:1" and src_aspect in ("4:3", "16:9"):
         crop_mode = "center_square"
         crop_filter = "crop=ih:ih:(iw-ih)/2:0"
     elif target_aspect == "3:4" and src_aspect == "9:16":
-        crop_mode = "bottom_3x4"
-        crop_filter = "crop=iw:iw*4/3:0:ih-iw*4/3"
+        crop_mode = "center_v_3x4"
+        crop_filter = "crop=iw:iw*4/3:0:(ih-iw*4/3)/2"
     elif target_aspect == "4:3" and src_aspect == "16:9":
         crop_mode = "center_4x3"
         crop_filter = "crop=ih*4/3:ih:(iw-ih*4/3)/2:0"
@@ -605,12 +608,12 @@ def cmd_convert(args: argparse.Namespace) -> None:
     if crop_mode is not None:
         min_oob = max(OOB_MIN_PIXELS, math.ceil(iw * ih * OOB_MIN_AREA_RATIO))
         oob = inspection["oob"]
-        hit_dirs = [d for d in ("top", "left", "right") if oob.get(d, 0) >= min_oob]
+        hit_dirs = [d for d in ("top", "bottom", "left", "right") if oob.get(d, 0) >= min_oob]
         if hit_dirs:
-            dir_labels = {"top": "顶部", "left": "左侧", "right": "右侧"}
+            dir_labels = {"top": "顶部", "bottom": "底部", "left": "左侧", "right": "右侧"}
             detail = "、".join(f"{dir_labels[d]}({oob[d]} px)" for d in hit_dirs)
-            if crop_mode in ("bottom_square", "center_square"):
-                suggest_aspect = "3:4" if crop_mode == "bottom_square" else "4:3"
+            if crop_mode in ("center_v_square", "center_square"):
+                suggest_aspect = "3:4" if crop_mode == "center_v_square" else "4:3"
                 bg_flag = f"--bg {args.bg}" if args.bg else f"--chroma {args.chroma}"
                 reuse_cmd = (
                     f"python skills/tomo-hatch-pet/scripts/webm_pet.py convert "

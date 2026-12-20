@@ -113,9 +113,9 @@ def build_state_prompt(
     anchored: bool = True,
     aspect: str = "1:1",
 ) -> str:
-    if aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+    if aspect not in CANVAS_ASPECT_LAYOUTS:
         raise ValueError(
-            f"[{state}] 非法画幅 {aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+            f"[{state}] 非法画幅 {aspect!r}；仅允许 {' / '.join(CANVAS_ASPECT_LAYOUTS)}"
         )
     cleaned = (action or "").strip()
     if not cleaned:
@@ -129,29 +129,27 @@ def build_state_prompt(
         if anchored
         else "Start in the exact pose and framing of the input image."
     )
-    if aspect == "3:4":
+    if aspect in ("3:4", "9:16"):
         framing_rule = (
-            f"Keep the character full-body at the exact same size, distance, and bottom standing position as the input image, "
-            f"using the generous {bg_hex} space above for upward movement or jumps before settling back down to the same standing spot, "
-            f"keeping the same proportions, outfit, and art style."
+            f"Keep the character full-body at the exact same size, distance, and centered position "
+            f"with even {bg_hex} space above and below, keeping the same proportions, outfit, and art style."
         )
-    elif aspect == "4:3":
+    elif aspect in ("4:3", "16:9"):
         framing_rule = (
-            f"Keep the character full-body at the exact same size, distance, and centered standing position as the input image, "
-            f"using the generous {bg_hex} space on the left and right for lateral movement before returning to the same standing spot, "
-            f"keeping the same proportions, outfit, and art style."
+            f"Keep the character full-body at the exact same size, distance, and centered position "
+            f"with even {bg_hex} space on the left and right, keeping the same proportions, outfit, and art style."
         )
     else:
         framing_rule = (
-            f"Keep the character full-body at the same size and distance, centered with clean {bg_hex} margins on every side, "
-            f"keeping the same proportions, outfit, and art style."
+            f"Keep the character full-body at the exact same size, distance, and centered position "
+            f"with clean {bg_hex} margins on every side, keeping the same proportions, outfit, and art style."
         )
     parts = [
-        f"Static locked-off shot on a completely uniform, flat solid {bg_text} digital background.",
+        f"A completely flat, solid, uniform, fully saturated vivid {bg_text} digital background.",
         f"Animate only the exact character from the input image in place: {cleaned}",
         framing_rule,
-        f"Keep the camera locked on a fixed tripod with constant framing and angle. {frame_rule}",
-        f"Every pixel of the background remains the exact same unlit, flat, motionless {bg_hex} solid color as the input image from the first frame to the last frame.",
+        f"Locked tripod camera, constant framing. {frame_rule}",
+        f"The entire background stays one exact flat solid, fully saturated pure {bg_hex} color from start to finish.",
     ]
     if extra_style.strip():
         parts.append(extra_style.strip())
@@ -174,10 +172,10 @@ def clamp_negative_prompt(text: str, limit: int) -> str:
 
 CANVAS_ASPECT_LAYOUTS: Dict[str, Tuple[int, int, str]] = {
     "1:1": (720, 720, "center"),
-    "3:4": (720, 960, "bottom"),
+    "3:4": (720, 960, "center"),
     "4:3": (960, 720, "center"),
     # 仅供 Veo 等不支持 1:1 / 3:4 / 4:3 的后端输入画布使用
-    "9:16": (720, 1280, "bottom"),
+    "9:16": (720, 1280, "center"),
     "16:9": (1280, 720, "center"),
 }
 
@@ -191,13 +189,13 @@ def prepare_i2v_canvas(
     target_aspect: str = "1:1",
     base_size: Tuple[int, int] = (720, 720),
 ) -> Tuple[int, int]:
-    """将透明静图锚点按安全边距垫到纯绿/蓝幕画布（内画布 720×720，脚底贴底 0%）。
+    """将透明静图锚点按安全边距垫到纯绿/蓝幕画布（内画布 720×720，外画布统一居中放置）。
 
     - `1:1`：直接输出 `720×720`；
-    - `3:4`：将 `720×720` 内画布贴到 `720×960` 底部 `(0, 240)`；
-    - `4:3`：将 `720×720` 内画布贴到 `960×720` 水平居中 `(120, 0)`；
-    - `9:16`（Veo 等后端输入画布）：贴到 `720×1280` 底部 `(0, 560)`；
-    - `16:9`（Veo 等后端输入画布）：贴到 `1280×720` 水平居中 `(280, 0)`。
+    - `3:4`：将 `720×720` 内画布垂直居中放到 `720×960` `(0, 120)`；
+    - `4:3`：将 `720×720` 内画布水平居中放到 `960×720` `(120, 0)`；
+    - `9:16`（Veo 等后端输入画布）：垂直居中放到 `720×1280` `(0, 280)`；
+    - `16:9`（Veo 等后端输入画布）：水平居中放到 `1280×720` `(280, 0)`。
     """
     if target_aspect not in CANVAS_ASPECT_LAYOUTS:
         raise ValueError(
@@ -351,7 +349,7 @@ def _load_custom_prompts(path: Optional[Path]) -> Dict[str, Dict[str, str]]:
 
 
 def _resolve_canvas_aspect(provider: I2VProvider, target_aspect: str) -> str:
-    """目标画幅不受后端原生支持时（如 Veo 仅支持 9:16/16:9），映射至后端最匹配的原生画布（1:1/3:4 → 9:16 贴底，4:3 → 16:9 居中）。"""
+    """目标画幅不受后端原生支持时（如 Veo 仅支持 9:16/16:9），映射至后端最匹配的原生画布（1:1/3:4 → 9:16 居中，4:3 → 16:9 居中）。"""
     supported = tuple(getattr(provider, "supported_aspects", webm_pet.WEBM_ALLOWED_ASPECTS))
     if target_aspect in supported:
         return target_aspect
@@ -409,7 +407,7 @@ def _run_one_state(
         args.bg,
         args.style_notes,
         anchored=anchored,
-        aspect=target_aspect,
+        aspect=canvas_aspect,
     )
     max_prompt_chars = getattr(provider, "max_prompt_chars", 1500)
     if len(prompt) > max_prompt_chars:

@@ -889,7 +889,7 @@ class VeoI2VProvider(I2VProvider):
     preferred_canvas_aspect = "9:16"
     supported_aspects = ("9:16", "16:9")
     key_hint = "https://aistudio.google.com/apikey（需开启付费计费，代理环境自动随系统代理转发）"
-    notes = "画幅仅支持原生 9:16 / 16:9（目标为 1:1 / 3:4 时脚本把底图贴底放在 9:16 纯色幕布内，目标为 4:3 时居中放在 16:9 纯色幕布内，转码时做越界检测与裁切），duration 支持 4 / 6 / 8 秒。"
+    notes = "画幅仅支持原生 9:16 / 16:9（目标为 1:1 / 3:4 时脚本把底图居中放在 9:16 纯色幕布内，目标为 4:3 时居中放在 16:9 纯色幕布内，转码时做越界检测与裁切），duration 支持 4 / 6 / 8 秒。"
 
     def _headers(self) -> Dict[str, str]:
         return {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}
