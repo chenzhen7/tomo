@@ -154,14 +154,14 @@ export function PetStateChoices({
 }
 
 const WEBM_STAGE_BOX_STYLE: Record<WebmAspectRatio, React.CSSProperties> = {
-  "1:1": { width: "56.25%", height: "56.25%" },
-  "9:16": { width: "56.25%", height: "100%" },
-  "16:9": { width: "100%", height: "56.25%" },
+  "1:1": { width: "75%", height: "75%" },
+  "3:4": { width: "75%", height: "100%" },
+  "4:3": { width: "100%", height: "75%" },
 }
 
 /**
  * 方形等比基准展台（契约：docs/contracts/WebM宠物包格式.md §3）。
- * 1:1 占 56.25%×56.25%、9:16 占 56.25%×100%、16:9 占 100%×56.25%，均底边居中对齐，
+ * 1:1 占 75%×75%、3:4 占 75%×100%、4:3 占 100%×75%，均底边居中对齐，
  * 切换三种画幅时人物站姿大小与脚底基线恒定。
  */
 export function WebmStage({

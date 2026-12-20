@@ -55,12 +55,12 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 
 基准帧确认后，把每个状态的动作描述与画幅写入 `<work>/prompts.json`。支持两种写法：
 - 纯字符串简写（默认 `aspect: "1:1"`）：`"idle": "Calm resting idle loop: ..."`
-- 对象写法（指定 `9:16` / `16:9`）：`"success": {"prompt": "Triumphant success celebration: ...", "aspect": "9:16"}`
+- 对象写法（指定 `3:4` / `4:3`）：`"success": {"prompt": "Triumphant success celebration: ...", "aspect": "3:4"}`
 
 **画幅选型默认建议**：
 - `idle` / `running` / `waiting` / `failed` / `review`：默认 **`1:1`**；
-- 含跳跃/悬空的 `success` / `poke` / `dragging`：建议 **`9:16`**；
-- 横向大动作（打滚、展翅、大道具）`extra-*`：按需选 **`16:9`** 或 **`9:16`**。
+- 含跳跃/悬空的 `success` / `poke` / `dragging`：建议 **`3:4`**；
+- 横向大动作（打滚、展翅、大道具）`extra-*`：按需选 **`4:3`** 或 **`3:4`**。
 
 正向提示词只写肯定句；额外抓取的手、手指、额外肢体等由默认负向词约束。
 

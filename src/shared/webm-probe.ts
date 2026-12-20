@@ -455,13 +455,13 @@ export interface ImageDimensions {
   height: number
 }
 
-export const WEBM_ALLOWED_ASPECTS = ["1:1", "9:16", "16:9"] as const
+export const WEBM_ALLOWED_ASPECTS = ["1:1", "3:4", "4:3"] as const
 export type WebmAspectRatio = (typeof WEBM_ALLOWED_ASPECTS)[number]
 
 const WEBM_ASPECT_TARGETS: readonly { label: WebmAspectRatio; ratio: number }[] = [
   { label: "1:1", ratio: 1 },
-  { label: "9:16", ratio: 9 / 16 },
-  { label: "16:9", ratio: 16 / 9 },
+  { label: "3:4", ratio: 3 / 4 },
+  { label: "4:3", ratio: 4 / 3 },
 ]
 
 function matchesRatio(dim: ImageDimensions, targetRatio: number, tolerance: number): boolean {
@@ -478,7 +478,7 @@ export function isSquareAspect(
   return matchesRatio(dim, 1, tolerance)
 }
 
-/** 判定视频尺寸是否命中 {1:1, 9:16, 16:9} 三档之一（默认误差 <= 1%），未命中返回 null */
+/** 判定视频尺寸是否命中 {1:1, 3:4, 4:3} 三档之一（默认误差 <= 1%），未命中返回 null */
 export function classifyWebmAspect(
   dim: ImageDimensions,
   tolerance = WEBM_ASPECT_TOLERANCE,

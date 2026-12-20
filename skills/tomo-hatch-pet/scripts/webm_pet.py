@@ -26,9 +26,13 @@ WEBM_CORE_STATES = ("idle", "running", "poke", "success", "waving", "waiting", "
 WEBM_ALL_STATES = WEBM_CORE_STATES + ("review",)
 
 WEBM_ASPECT_TOLERANCE = 0.01
-WEBM_ALLOWED_ASPECTS = ("1:1", "9:16", "16:9")
+WEBM_ALLOWED_ASPECTS = ("1:1", "3:4", "4:3")
 ASPECT_RATIOS: dict[str, float] = {
     "1:1": 1.0,
+    "3:4": 3.0 / 4.0,
+    "4:3": 4.0 / 3.0,
+}
+_SOURCE_ONLY_ASPECT_RATIOS: dict[str, float] = {
     "9:16": 9.0 / 16.0,
     "16:9": 16.0 / 9.0,
 }
@@ -36,8 +40,8 @@ DEFAULT_ASPECT = "1:1"
 DEFAULT_SHORT_SIDE = 432
 ASPECT_PRESETS: dict[str, Tuple[int, int]] = {
     "1:1": (DEFAULT_SHORT_SIDE, DEFAULT_SHORT_SIDE),
-    "9:16": (DEFAULT_SHORT_SIDE, DEFAULT_SHORT_SIDE * 16 // 9),
-    "16:9": (DEFAULT_SHORT_SIDE * 16 // 9, DEFAULT_SHORT_SIDE),
+    "3:4": (DEFAULT_SHORT_SIDE, DEFAULT_SHORT_SIDE * 4 // 3),
+    "4:3": (DEFAULT_SHORT_SIDE * 4 // 3, DEFAULT_SHORT_SIDE),
 }
 
 OOB_ALPHA_THRESHOLD = 128
@@ -56,8 +60,19 @@ def _matches_ratio(w: int, h: int, target_ratio: float, tolerance: float = WEBM_
 
 
 def classify_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -> Optional[str]:
-    """返回匹配的规范画幅档位（'1:1' / '9:16' / '16:9'），不匹配返回 None。"""
+    """返回匹配的规范画幅档位（'1:1' / '3:4' / '4:3'），不匹配返回 None。"""
     for aspect, ratio in ASPECT_RATIOS.items():
+        if _matches_ratio(w, h, ratio, tolerance):
+            return aspect
+    return None
+
+
+def _classify_source_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -> Optional[str]:
+    """识别输入原视频画幅：除规范档位外，亦识别 Veo 等后端原生输出的 9:16 / 16:9。"""
+    hit = classify_aspect(w, h, tolerance)
+    if hit is not None:
+        return hit
+    for aspect, ratio in _SOURCE_ONLY_ASPECT_RATIOS.items():
         if _matches_ratio(w, h, ratio, tolerance):
             return aspect
     return None
@@ -68,7 +83,7 @@ def is_square_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -
 
 
 def aspect_dimensions(aspect: str, size: int = DEFAULT_SHORT_SIDE) -> Tuple[int, int]:
-    """按画幅档位与短边推导精确像素尺寸（要求偶数；9:16/16:9 额外要求为 9 的倍数）。"""
+    """按画幅档位与短边推导精确像素尺寸（要求偶数；3:4/4:3 额外要求为 3 的倍数）。"""
     if aspect not in ASPECT_RATIOS:
         raise ValueError(f"不支持的画幅 {aspect!r}；仅允许 {' / '.join(WEBM_ALLOWED_ASPECTS)}")
     s = int(size)
@@ -77,10 +92,10 @@ def aspect_dimensions(aspect: str, size: int = DEFAULT_SHORT_SIDE) -> Tuple[int,
     if aspect == "1:1":
         dims = (s, s)
     else:
-        if s % 9 != 0:
-            raise ValueError(f"画幅 {aspect} 的 --size 必须是 9 的倍数且为偶数（如 360 / 432 / 540，收到：{size}）")
-        long_side = s * 16 // 9
-        dims = (s, long_side) if aspect == "9:16" else (long_side, s)
+        if s % 3 != 0:
+            raise ValueError(f"画幅 {aspect} 的 --size 必须是 3 的倍数且为偶数（如 360 / 432 / 540，收到：{size}）")
+        long_side = s * 4 // 3
+        dims = (s, long_side) if aspect == "3:4" else (long_side, s)
     if not (128 <= dims[0] <= 1920 and 128 <= dims[1] <= 1920):
         raise ValueError(f"推导分辨率 {dims[0]}×{dims[1]} 超出 128–1920 范围")
     return dims
@@ -467,6 +482,12 @@ def _inspect_foreground_alpha(
         cx0, cy0, cw, ch = 0, ih - iw, iw, iw
     elif crop_mode == "center_square":
         cx0, cy0, cw, ch = (iw - ih) // 2, 0, ih, ih
+    elif crop_mode == "bottom_3x4":
+        ch = min(ih, iw * 4 // 3)
+        cx0, cy0, cw = 0, ih - ch, iw
+    elif crop_mode == "center_4x3":
+        cw = min(iw, ih * 4 // 3)
+        cx0, cy0, ch = (iw - cw) // 2, 0, ih
     else:
         cx0, cy0, cw, ch = 0, 0, iw, ih
 
@@ -480,11 +501,11 @@ def _inspect_foreground_alpha(
     for idx in range(n_frames):
         buf = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
         alpha = Image.frombytes("L", (iw, ih), buf)
-        if crop_mode == "bottom_square":
-            top_oob = _count_fg(alpha, (0, 0, iw, ih - iw))
+        if crop_mode in ("bottom_square", "bottom_3x4"):
+            top_oob = _count_fg(alpha, (0, 0, iw, cy0))
             if top_oob > max_oob["top"]:
                 max_oob["top"] = top_oob
-        elif crop_mode == "center_square":
+        elif crop_mode in ("center_square", "center_4x3"):
             left_oob = _count_fg(alpha, (0, 0, cx0, ih))
             right_oob = _count_fg(alpha, (cx0 + cw, 0, iw, ih))
             if left_oob > max_oob["left"]:
@@ -548,16 +569,22 @@ def cmd_convert(args: argparse.Namespace) -> None:
 
     tw, th, target_aspect, size_hint = _resolve_convert_target(args)
     iw, ih = _probe_video_dimensions(src)
-    src_aspect = classify_aspect(iw, ih)
+    src_aspect = _classify_source_aspect(iw, ih)
 
     crop_mode: Optional[str] = None
     crop_filter: Optional[str] = None
-    if target_aspect == "1:1" and src_aspect == "9:16":
+    if target_aspect == "1:1" and src_aspect in ("3:4", "9:16"):
         crop_mode = "bottom_square"
         crop_filter = "crop=iw:iw:0:ih-iw"
-    elif target_aspect == "1:1" and src_aspect == "16:9":
+    elif target_aspect == "1:1" and src_aspect in ("4:3", "16:9"):
         crop_mode = "center_square"
         crop_filter = "crop=ih:ih:(iw-ih)/2:0"
+    elif target_aspect == "3:4" and src_aspect == "9:16":
+        crop_mode = "bottom_3x4"
+        crop_filter = "crop=iw:iw*4/3:0:ih-iw*4/3"
+    elif target_aspect == "4:3" and src_aspect == "16:9":
+        crop_mode = "center_4x3"
+        crop_filter = "crop=ih*4/3:ih:(iw-ih*4/3)/2:0"
 
     inspection = _inspect_foreground_alpha(
         ffmpeg,
@@ -580,20 +607,26 @@ def cmd_convert(args: argparse.Namespace) -> None:
         oob = inspection["oob"]
         hit_dirs = [d for d in ("top", "left", "right") if oob.get(d, 0) >= min_oob]
         if hit_dirs:
-            suggest_aspect = "9:16" if crop_mode == "bottom_square" else "16:9"
             dir_labels = {"top": "顶部", "left": "左侧", "right": "右侧"}
             detail = "、".join(f"{dir_labels[d]}({oob[d]} px)" for d in hit_dirs)
-            bg_flag = f"--bg {args.bg}" if args.bg else f"--chroma {args.chroma}"
-            reuse_cmd = (
-                f"python skills/tomo-hatch-pet/scripts/webm_pet.py convert "
-                f'--input "{src}" --out "{out}" {bg_flag} '
-                f"--aspect {suggest_aspect} --size {size_hint}"
-            )
+            if crop_mode in ("bottom_square", "center_square"):
+                suggest_aspect = "3:4" if crop_mode == "bottom_square" else "4:3"
+                bg_flag = f"--bg {args.bg}" if args.bg else f"--chroma {args.chroma}"
+                reuse_cmd = (
+                    f"python skills/tomo-hatch-pet/scripts/webm_pet.py convert "
+                    f'--input "{src}" --out "{out}" {bg_flag} '
+                    f"--aspect {suggest_aspect} --size {size_hint}"
+                )
+                raise ValueError(
+                    f"前景越界拦截：{src.name}（{iw}×{ih}）裁切为 1:1 时在 {detail} 检测到有效前景"
+                    f"（阈值 ≥ {min_oob} px），已中止转码且未生成 {out.name}。\n"
+                    f"可直接复用已有原视频并改用 --aspect {suggest_aspect} 重转，无需重新调用图生视频 API：\n"
+                    f"  {reuse_cmd}"
+                )
             raise ValueError(
-                f"前景越界拦截：{src.name}（{iw}×{ih}）裁切为 1:1 时在 {detail} 检测到有效前景"
+                f"前景越界拦截：{src.name}（{iw}×{ih}）裁切为 {target_aspect} 时在 {detail} 检测到有效前景"
                 f"（阈值 ≥ {min_oob} px），已中止转码且未生成 {out.name}。\n"
-                f"可直接复用已有原视频并改用 --aspect {suggest_aspect} 重转，无需重新调用图生视频 API：\n"
-                f"  {reuse_cmd}"
+                f"请先向用户展示该原视频，经用户确认后再调整动作幅面或重新生成。"
             )
 
     edge = inspection["edge"]

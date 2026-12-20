@@ -273,7 +273,7 @@ describe("悬停操作栏布局", () => {
     }).toEqual(body)
   })
 
-  it("窗口固定预留底部操作栏带，顶部透明带覆盖气泡与 9:16 溢出", () => {
+  it("窗口固定预留底部操作栏带，顶部透明带覆盖气泡与 3:4 溢出", () => {
     expect(PET_WINDOW_SIZE.height).toBe(
       PET_BODY_SIZE.height + PET_BODY_OFFSET.y + PET_TOOLBAR_LANE_HEIGHT
     )
@@ -386,24 +386,24 @@ describe("宠物展示大小", () => {
   it("默认布局覆盖 WebM 多画幅舞台；缩小时为气泡和操作栏留足空间", () => {
     expect(petLayout()).toEqual({
       bodySize: { width: 192, height: 208 },
-      bodyOffset: { x: 89, y: 162 },
-      stageSize: { width: 370, height: 370 },
-      stageOffset: { x: 0, y: 0 },
-      windowSize: { width: 370, height: 416 },
+      bodyOffset: { x: 56, y: 128 },
+      stageSize: { width: 278, height: 278 },
+      stageOffset: { x: 13, y: 58 },
+      windowSize: { width: 304, height: 382 },
     })
     expect(petLayout(50)).toEqual({
       bodySize: { width: 96, height: 104 },
       bodyOffset: { x: 104, y: 128 },
-      stageSize: { width: 186, height: 185 },
-      stageOffset: { x: 59, y: 47 },
+      stageSize: { width: 140, height: 139 },
+      stageOffset: { x: 82, y: 93 },
       windowSize: { width: 304, height: 278 },
     })
     expect(petLayout(150)).toEqual({
       bodySize: { width: 288, height: 312 },
-      bodyOffset: { x: 134, y: 243 },
-      stageSize: { width: 556, height: 555 },
-      stageOffset: { x: 0, y: 0 },
-      windowSize: { width: 556, height: 601 },
+      bodyOffset: { x: 64, y: 128 },
+      stageSize: { width: 416, height: 416 },
+      stageOffset: { x: 0, y: 24 },
+      windowSize: { width: 416, height: 486 },
     })
   })
 

@@ -129,13 +129,13 @@ def build_state_prompt(
         if anchored
         else "Start in the exact pose and framing of the input image."
     )
-    if aspect == "9:16":
+    if aspect == "3:4":
         framing_rule = (
             f"Keep the character full-body at the exact same size, distance, and bottom standing position as the input image, "
             f"using the generous {bg_hex} space above for upward movement or jumps before settling back down to the same standing spot, "
             f"keeping the same proportions, outfit, and art style."
         )
-    elif aspect == "16:9":
+    elif aspect == "4:3":
         framing_rule = (
             f"Keep the character full-body at the exact same size, distance, and centered standing position as the input image, "
             f"using the generous {bg_hex} space on the left and right for lateral movement before returning to the same standing spot, "
@@ -172,6 +172,16 @@ def clamp_negative_prompt(text: str, limit: int) -> str:
     return cut
 
 
+CANVAS_ASPECT_LAYOUTS: Dict[str, Tuple[int, int, str]] = {
+    "1:1": (720, 720, "center"),
+    "3:4": (720, 960, "bottom"),
+    "4:3": (960, 720, "center"),
+    # 仅供 Veo 等不支持 1:1 / 3:4 / 4:3 的后端输入画布使用
+    "9:16": (720, 1280, "bottom"),
+    "16:9": (1280, 720, "center"),
+}
+
+
 def prepare_i2v_canvas(
     base_image: Path,
     out_path: Path,
@@ -184,12 +194,14 @@ def prepare_i2v_canvas(
     """将透明静图锚点按安全边距垫到纯绿/蓝幕画布（内画布 720×720，脚底贴底 0%）。
 
     - `1:1`：直接输出 `720×720`；
-    - `9:16`：将 `720×720` 内画布贴到 `720×1280` 底部 `(0, 560)`；
-    - `16:9`：将 `720×720` 内画布贴到 `1280×720` 水平居中 `(280, 0)`。
+    - `3:4`：将 `720×720` 内画布贴到 `720×960` 底部 `(0, 240)`；
+    - `4:3`：将 `720×720` 内画布贴到 `960×720` 水平居中 `(120, 0)`；
+    - `9:16`（Veo 等后端输入画布）：贴到 `720×1280` 底部 `(0, 560)`；
+    - `16:9`（Veo 等后端输入画布）：贴到 `1280×720` 水平居中 `(280, 0)`。
     """
-    if target_aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+    if target_aspect not in CANVAS_ASPECT_LAYOUTS:
         raise ValueError(
-            f"不支持的画布画幅 {target_aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+            f"不支持的画布画幅 {target_aspect!r}；仅允许 {' / '.join(CANVAS_ASPECT_LAYOUTS)}"
         )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bw, bh = base_size
@@ -211,22 +223,17 @@ def prepare_i2v_canvas(
     inner = Image.new("RGBA", (bw, bh), (*bg_color, 255))
     inner.paste(resized, ((bw - nw) // 2, bh - nh), resized)
 
-    if target_aspect == "9:16":
-        ow, oh = 720, 1280
-        outer = Image.new("RGB", (ow, oh), bg_color)
-        outer.paste(inner.convert("RGB"), ((ow - bw) // 2, oh - bh))
-        outer.save(out_path, format="PNG")
-        return ow, oh
+    ow, oh, align = CANVAS_ASPECT_LAYOUTS[target_aspect]
+    if (ow, oh) == (bw, bh):
+        inner.convert("RGB").save(out_path, format="PNG")
+        return bw, bh
 
-    if target_aspect == "16:9":
-        ow, oh = 1280, 720
-        outer = Image.new("RGB", (ow, oh), bg_color)
-        outer.paste(inner.convert("RGB"), ((ow - bw) // 2, (oh - bh) // 2))
-        outer.save(out_path, format="PNG")
-        return ow, oh
-
-    inner.convert("RGB").save(out_path, format="PNG")
-    return bw, bh
+    outer = Image.new("RGB", (ow, oh), bg_color)
+    ox = (ow - bw) // 2
+    oy = oh - bh if align == "bottom" else (oh - bh) // 2
+    outer.paste(inner.convert("RGB"), (ox, oy))
+    outer.save(out_path, format="PNG")
+    return ow, oh
 
 
 def parse_states_arg(states_raw: Optional[str]) -> List[str]:
@@ -344,10 +351,14 @@ def _load_custom_prompts(path: Optional[Path]) -> Dict[str, Dict[str, str]]:
 
 
 def _resolve_canvas_aspect(provider: I2VProvider, target_aspect: str) -> str:
-    """目标画幅不受后端原生支持时（如 Veo 仅支持 9:16/16:9），回退至后端首选宽/竖画布（1:1 → 9:16 贴底）。"""
+    """目标画幅不受后端原生支持时（如 Veo 仅支持 9:16/16:9），映射至后端最匹配的原生画布（1:1/3:4 → 9:16 贴底，4:3 → 16:9 居中）。"""
     supported = tuple(getattr(provider, "supported_aspects", webm_pet.WEBM_ALLOWED_ASPECTS))
     if target_aspect in supported:
         return target_aspect
+    if target_aspect == "4:3" and "16:9" in supported:
+        return "16:9"
+    if target_aspect in ("1:1", "3:4") and "9:16" in supported:
+        return "9:16"
     preferred = getattr(provider, "preferred_canvas_aspect", "adaptive")
     if preferred in supported:
         return preferred

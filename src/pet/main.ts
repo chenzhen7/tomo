@@ -440,7 +440,7 @@ function scheduleVideoFrame(video: HTMLVideoElement) {
 
 /**
  * 短边对齐 `1:1` 站姿基准框 + 脚底居中绘制 WebM 帧：
- * 9:16 向上溢出、16:9 左右对称溢出，切动作人物大小恒定。
+ * 3:4 向上溢出、4:3 左右对称溢出，切动作人物大小恒定。
  * 公式见 docs/contracts/WebM宠物包格式.md §3。
  */
 function drawAlignedWebmVideo(

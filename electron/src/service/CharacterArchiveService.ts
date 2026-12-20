@@ -457,7 +457,7 @@ export class CharacterArchiveService {
         const probe = validateWebmBuffer(buf, rel)
         if (!classifyWebmAspect(probe)) {
           throw new Error(
-            `${rel}（${probe.width}×${probe.height}）画幅不合法，仅允许 1:1 / 9:16 / 16:9（误差 ≤ 1%）`,
+            `${rel}（${probe.width}×${probe.height}）画幅不合法，仅允许 1:1 / 3:4 / 4:3（误差 ≤ 1%）`,
           )
         }
         videos.set(rel, buf)

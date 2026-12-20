@@ -924,11 +924,11 @@ describe("v5 WebM 角色包导入与导出", () => {
     )
   }
 
-  it("纯 tomo-webm 身体包支持混合 1:1 / 9:16 / 16:9，拒绝非 1:1 封面", () => {
+  it("纯 tomo-webm 身体包支持混合 1:1 / 3:4 / 4:3，拒绝非 1:1 封面", () => {
     const s = setup()
     const webmSquare = loadTestWebm("test-alpha.webm")
-    const webmTall = loadTestWebm("test-alpha-9x16.webm")
-    const webmWide = loadTestWebm("test-alpha-16x9.webm")
+    const webmTall = loadTestWebm("test-alpha-3x4.webm")
+    const webmWide = loadTestWebm("test-alpha-4x3.webm")
     const petJson = enc(
       JSON.stringify({
         format: "tomo-webm",

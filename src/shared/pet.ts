@@ -737,7 +737,7 @@ const PET_WINDOW_SIDE_PADDING = 56
 export const PET_BUBBLE_WIDTH = PET_BODY_SIZE.width - 16
 
 /**
- * 窗口统一覆盖 WebM 最大多画幅舞台（9:16 向上溢出 + 16:9 左右对称溢出），
+ * 窗口统一覆盖 WebM 最大多画幅舞台（3:4 向上溢出 + 4:3 左右对称溢出），
  * 避免切换角色/身体或动作时窗口跳变。PetDex 仍在逻辑 `bodySize` 居中绘制。
  * 几何公式见 docs/contracts/WebM宠物包格式.md §3。
  */
@@ -748,8 +748,8 @@ export function petLayout(scale = DEFAULT_PET_SCALE) {
     height: Math.round(PET_BODY_SIZE.height * scale / 100),
   }
   const baseSize = Math.round(WEBM_BODY_BASE_SIZE * scale / 100)
-  const tallOverflow = Math.ceil(baseSize * 7 / 9)
-  const wideOverflow = Math.ceil(baseSize * 7 / 18)
+  const tallOverflow = Math.ceil(baseSize / 3)
+  const wideOverflow = Math.ceil(baseSize / 6)
   const stageSize = {
     width: baseSize + wideOverflow * 2,
     height: baseSize + tallOverflow,

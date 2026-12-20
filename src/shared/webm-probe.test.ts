@@ -12,11 +12,11 @@ import {
 
 const FIXTURE_DIR = path.resolve(__dirname, "__fixtures__")
 const FIXTURE_PATH = path.join(FIXTURE_DIR, "test-alpha.webm")
-const FIXTURE_9X16_PATH = path.join(FIXTURE_DIR, "test-alpha-9x16.webm")
-const FIXTURE_16X9_PATH = path.join(FIXTURE_DIR, "test-alpha-16x9.webm")
+const FIXTURE_3X4_PATH = path.join(FIXTURE_DIR, "test-alpha-3x4.webm")
+const FIXTURE_4X3_PATH = path.join(FIXTURE_DIR, "test-alpha-4x3.webm")
 
 describe("webm-probe", () => {
-  it("解析真实 ffmpeg 产出的 1:1 / 9:16 / 16:9 VP9 yuva420p WebM 夹具", () => {
+  it("解析真实 ffmpeg 产出的 1:1 / 3:4 / 4:3 VP9 yuva420p WebM 夹具", () => {
     const square = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_PATH)), "test-alpha.webm")
     expect(square.codec).toBe("V_VP9")
     expect(square.alphaMode).toBe(1)
@@ -26,15 +26,15 @@ describe("webm-probe", () => {
     expect(square.durationMs).toBeGreaterThanOrEqual(450)
     expect(square.durationMs).toBeLessThanOrEqual(600)
 
-    const tall = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_9X16_PATH)), "test-alpha-9x16.webm")
+    const tall = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_3X4_PATH)), "test-alpha-3x4.webm")
     expect(tall.width).toBe(144)
-    expect(tall.height).toBe(256)
-    expect(classifyWebmAspect(tall)).toBe("9:16")
+    expect(tall.height).toBe(192)
+    expect(classifyWebmAspect(tall)).toBe("3:4")
 
-    const wide = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_16X9_PATH)), "test-alpha-16x9.webm")
-    expect(wide.width).toBe(256)
+    const wide = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_4X3_PATH)), "test-alpha-4x3.webm")
+    expect(wide.width).toBe(192)
     expect(wide.height).toBe(144)
-    expect(classifyWebmAspect(wide)).toBe("16:9")
+    expect(classifyWebmAspect(wide)).toBe("4:3")
   })
 
   it("拒绝非 EBML / 假后缀文件", () => {
@@ -72,9 +72,10 @@ describe("webm-probe", () => {
     expect(isSquareAspect({ width: 192, height: 208 })).toBe(false)
 
     expect(classifyWebmAspect({ width: 432, height: 432 })).toBe("1:1")
-    expect(classifyWebmAspect({ width: 432, height: 768 })).toBe("9:16")
-    expect(classifyWebmAspect({ width: 768, height: 432 })).toBe("16:9")
+    expect(classifyWebmAspect({ width: 432, height: 576 })).toBe("3:4")
+    expect(classifyWebmAspect({ width: 576, height: 432 })).toBe("4:3")
     expect(classifyWebmAspect({ width: 192, height: 208 })).toBeNull()
-    expect(classifyWebmAspect({ width: 640, height: 480 })).toBeNull()
+    expect(classifyWebmAspect({ width: 432, height: 768 })).toBeNull()
+    expect(classifyWebmAspect({ width: 768, height: 432 })).toBeNull()
   })
 })
