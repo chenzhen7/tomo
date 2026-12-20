@@ -101,6 +101,8 @@ export type PetBodyKind = "petdex" | "webm"
 export interface WebmClipDescriptor {
   url: string
   durationMs: number
+  width?: number
+  height?: number
 }
 
 /**
@@ -728,26 +730,48 @@ export interface PetToolbarSettings {
   muted: boolean
 }
 
+/** WebM `1:1` 站姿基准框边长（CSS px，与 PetDex 高度 `208px` 齐平） */
+export const WEBM_BODY_BASE_SIZE = 208
+
 const PET_WINDOW_SIDE_PADDING = 56
 export const PET_BUBBLE_WIDTH = PET_BODY_SIZE.width - 16
 
-/** 气泡和操作栏不跟随本体缩小，窗口必须保留它们所需的宽度。 */
+/**
+ * 窗口统一覆盖 WebM 最大多画幅舞台（9:16 向上溢出 + 16:9 左右对称溢出），
+ * 避免切换角色/身体或动作时窗口跳变。PetDex 仍在逻辑 `bodySize` 居中绘制。
+ * 几何公式见 docs/contracts/WebM宠物包格式.md §3。
+ */
 export function petLayout(scale = DEFAULT_PET_SCALE) {
   if (!isPetScale(scale)) throw new Error("非法的宠物大小")
   const bodySize = {
     width: Math.round(PET_BODY_SIZE.width * scale / 100),
     height: Math.round(PET_BODY_SIZE.height * scale / 100),
   }
+  const baseSize = Math.round(WEBM_BODY_BASE_SIZE * scale / 100)
+  const tallOverflow = Math.ceil(baseSize * 7 / 9)
+  const wideOverflow = Math.ceil(baseSize * 7 / 18)
+  const stageSize = {
+    width: baseSize + wideOverflow * 2,
+    height: baseSize + tallOverflow,
+  }
+  const topBand = Math.max(PET_BUBBLE_BAND_HEIGHT, tallOverflow)
   const contentWidth = Math.max(PET_BODY_SIZE.width, bodySize.width)
+  const windowWidth = Math.max(contentWidth + PET_WINDOW_SIDE_PADDING * 2, stageSize.width)
+  const windowHeight = bodySize.height + topBand + PET_TOOLBAR_LANE_HEIGHT
   return {
     bodySize,
     bodyOffset: {
-      x: PET_WINDOW_SIDE_PADDING + Math.round((contentWidth - bodySize.width) / 2),
-      y: PET_BUBBLE_BAND_HEIGHT,
+      x: Math.round((windowWidth - bodySize.width) / 2),
+      y: topBand,
+    },
+    stageSize,
+    stageOffset: {
+      x: Math.round((windowWidth - stageSize.width) / 2),
+      y: topBand + bodySize.height - stageSize.height,
     },
     windowSize: {
-      width: contentWidth + PET_WINDOW_SIDE_PADDING * 2,
-      height: bodySize.height + PET_BUBBLE_BAND_HEIGHT + PET_TOOLBAR_LANE_HEIGHT,
+      width: windowWidth,
+      height: windowHeight,
     },
   }
 }
@@ -766,14 +790,19 @@ export function resizedPetBodyPosition(
   }
 }
 
+/** 缩小到低于气泡宽度时，贴边需要为气泡保留水平余量。 */
+function bodyEdgeInset(bodyWidth: number): number {
+  return Math.max(0, Math.round((Math.max(PET_BODY_SIZE.width, bodyWidth) - bodyWidth) / 2))
+}
+
 export function petToolbarPosition(
   bodyX: number,
   workArea: { x: number; width: number },
   preferred: PetToolbarPosition,
   scale = DEFAULT_PET_SCALE,
 ): PetToolbarPosition {
-  const { bodySize, bodyOffset } = petLayout(scale)
-  const inset = bodyOffset.x - PET_WINDOW_SIDE_PADDING
+  const { bodySize } = petLayout(scale)
+  const inset = bodyEdgeInset(bodySize.width)
   if (preferred === "left" && bodyX <= workArea.x + inset) return "right"
   if (
     preferred === "right" &&
@@ -785,10 +814,10 @@ export function petToolbarPosition(
 /**
  * 本体左上角 → 窗口左上角。
  *
- * 纵向下限按「本体 + 气泡带」算，不是整窗：本体底边可以贴住工作区底边（站在任务栏上），
+ * 纵向下限按「本体 + 顶透明带」算，不是整窗：本体底边可以贴住工作区底边（站在任务栏上），
  * 底部操作栏带允许越出工作区、压在任务栏上——它平时是透明的（点击穿透），只在悬停时出现。
  * 整窗纵向仍不得越出显示器，否则底部操作栏会被屏幕边缘裁掉；横向保留本体与气泡所需宽度，
- * 贴边时外侧透明留白可以越界，侧栏由 petToolbarPosition 根据用户设置避让。
+ * 贴边时外侧透明溢出带可以越界，侧栏由 petToolbarPosition 根据用户设置避让。
  */
 export function petWindowPosition(
   body: { x: number; y: number },
@@ -797,17 +826,18 @@ export function petWindowPosition(
   scale = DEFAULT_PET_SCALE,
 ): { x: number; y: number } {
   const { bodySize, bodyOffset, windowSize } = petLayout(scale)
+  const sideOverflow = bodyOffset.x - bodyEdgeInset(bodySize.width)
   const maxY = Math.min(
-    workArea.y + workArea.height - (bodySize.height + PET_BUBBLE_BAND_HEIGHT),
+    workArea.y + workArea.height - (bodySize.height + bodyOffset.y),
     displayBounds.y + displayBounds.height - windowSize.height
   )
   return {
     x: Math.round(
       Math.max(
-        workArea.x - PET_WINDOW_SIDE_PADDING,
+        workArea.x - sideOverflow,
         Math.min(
           body.x - bodyOffset.x,
-          workArea.x + workArea.width - windowSize.width + PET_WINDOW_SIDE_PADDING
+          workArea.x + workArea.width - windowSize.width + sideOverflow
         )
       )
     ),

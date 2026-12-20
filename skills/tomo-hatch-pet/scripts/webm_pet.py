@@ -2,8 +2,8 @@
 """webm_pet.py — tomo-webm 桌宠身体段制作与校验脚本（依赖 ffmpeg + Pillow）。
 
 子命令：
-  cover    从基准静图生成 12:13 透明 cover.webp（默认 384×416，脚底居中 contain）
-  convert  将纯色幕布视频抠像去色溢并压制为透明 VP9 WebM（yuva420p），并用 EBML 头自检
+  cover    从基准静图生成 1:1 透明 cover.webp（默认 432×432，脚底居中）
+  convert  将纯色幕布视频抠像去色溢并压制为透明 VP9 WebM（yuva420p），含越界拦截与 EBML 头自检
   package  校验 cover + states/*.webm，生成 pet.json 并落盘到角色目录
 """
 
@@ -24,6 +24,66 @@ from PIL import Image
 
 WEBM_CORE_STATES = ("idle", "running", "poke", "success", "waving", "waiting", "failed", "dragging")
 WEBM_ALL_STATES = WEBM_CORE_STATES + ("review",)
+
+WEBM_ASPECT_TOLERANCE = 0.01
+WEBM_ALLOWED_ASPECTS = ("1:1", "9:16", "16:9")
+ASPECT_RATIOS: dict[str, float] = {
+    "1:1": 1.0,
+    "9:16": 9.0 / 16.0,
+    "16:9": 16.0 / 9.0,
+}
+DEFAULT_ASPECT = "1:1"
+DEFAULT_SHORT_SIDE = 432
+ASPECT_PRESETS: dict[str, Tuple[int, int]] = {
+    "1:1": (DEFAULT_SHORT_SIDE, DEFAULT_SHORT_SIDE),
+    "9:16": (DEFAULT_SHORT_SIDE, DEFAULT_SHORT_SIDE * 16 // 9),
+    "16:9": (DEFAULT_SHORT_SIDE * 16 // 9, DEFAULT_SHORT_SIDE),
+}
+
+OOB_ALPHA_THRESHOLD = 128
+OOB_MIN_AREA_RATIO = 0.0005
+OOB_MIN_PIXELS = 20
+EDGE_STRIP_PX = 2
+EDGE_MIN_PIXELS = 10
+INSPECT_FPS = 10
+
+
+def _matches_ratio(w: int, h: int, target_ratio: float, tolerance: float = WEBM_ASPECT_TOLERANCE) -> bool:
+    if w <= 0 or h <= 0 or target_ratio <= 0:
+        return False
+    r = w / h
+    return abs(r - target_ratio) / max(r, target_ratio) <= tolerance
+
+
+def classify_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -> Optional[str]:
+    """返回匹配的规范画幅档位（'1:1' / '9:16' / '16:9'），不匹配返回 None。"""
+    for aspect, ratio in ASPECT_RATIOS.items():
+        if _matches_ratio(w, h, ratio, tolerance):
+            return aspect
+    return None
+
+
+def is_square_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -> bool:
+    return _matches_ratio(w, h, 1.0, tolerance)
+
+
+def aspect_dimensions(aspect: str, size: int = DEFAULT_SHORT_SIDE) -> Tuple[int, int]:
+    """按画幅档位与短边推导精确像素尺寸（要求偶数；9:16/16:9 额外要求为 9 的倍数）。"""
+    if aspect not in ASPECT_RATIOS:
+        raise ValueError(f"不支持的画幅 {aspect!r}；仅允许 {' / '.join(WEBM_ALLOWED_ASPECTS)}")
+    s = int(size)
+    if s <= 0 or s % 2 != 0:
+        raise ValueError(f"--size 必须是正偶数（收到：{size}）")
+    if aspect == "1:1":
+        dims = (s, s)
+    else:
+        if s % 9 != 0:
+            raise ValueError(f"画幅 {aspect} 的 --size 必须是 9 的倍数且为偶数（如 360 / 432 / 540，收到：{size}）")
+        long_side = s * 16 // 9
+        dims = (s, long_side) if aspect == "9:16" else (long_side, s)
+    if not (128 <= dims[0] <= 1920 and 128 <= dims[1] <= 1920):
+        raise ValueError(f"推导分辨率 {dims[0]}×{dims[1]} 超出 128–1920 范围")
+    return dims
 
 ID_EBML = 0x1A45DFA3
 ID_DOC_TYPE = 0x4282
@@ -298,18 +358,175 @@ def _parse_bg_chroma(bg: Optional[str], chroma: str) -> Tuple[str, str]:
     return color, despill
 
 
+def _probe_video_dimensions(src: Path) -> Tuple[int, int]:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        raise RuntimeError("未找到 ffprobe，请先安装 ffmpeg（含 ffprobe）并加入 PATH")
+    res = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "json",
+            str(src),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"ffprobe 读取视频尺寸失败：{src}\n{res.stderr[-400:]}")
+    data = json.loads(res.stdout or "{}")
+    streams = data.get("streams") or []
+    if not streams or not streams[0].get("width") or not streams[0].get("height"):
+        raise ValueError(f"无法读取视频分辨率：{src}")
+    return int(streams[0]["width"]), int(streams[0]["height"])
+
+
+def _count_fg(alpha_img: Image.Image, box: Tuple[int, int, int, int]) -> int:
+    x0, y0, x1, y1 = box
+    if x1 <= x0 or y1 <= y0:
+        return 0
+    return sum(alpha_img.crop(box).histogram()[OOB_ALPHA_THRESHOLD + 1 :])
+
+
+def _resolve_convert_target(args: argparse.Namespace) -> Tuple[int, int, Optional[str], int]:
+    """返回 (width, height, target_aspect, size_for_hint)。"""
+    raw_w = getattr(args, "width", None)
+    raw_h = getattr(args, "height", None)
+    raw_aspect = getattr(args, "aspect", None)
+    raw_size = getattr(args, "size", None)
+    size = int(raw_size) if raw_size is not None else DEFAULT_SHORT_SIDE
+
+    if (raw_w is None) != (raw_h is None):
+        raise ValueError("--width 与 --height 必须同时指定")
+    if raw_w is not None and raw_h is not None:
+        tw, th = int(raw_w), int(raw_h)
+        if not (128 <= tw <= 1920 and 128 <= th <= 1920):
+            raise ValueError(f"输出分辨率 {tw}×{th} 超出 128–1920 范围")
+        aspect = raw_aspect or classify_aspect(tw, th)
+        return tw, th, aspect, min(tw, th)
+
+    aspect = raw_aspect or DEFAULT_ASPECT
+    tw, th = aspect_dimensions(aspect, size)
+    return tw, th, aspect, size
+
+
+def _inspect_foreground_alpha(
+    ffmpeg: str,
+    src: Path,
+    *,
+    iw: int,
+    ih: int,
+    tw: int,
+    th: int,
+    bg: Optional[str],
+    chroma: str,
+    similarity: float,
+    blend: float,
+    duration: Optional[float],
+    already_transparent: bool,
+    crop_mode: Optional[str],
+) -> dict:
+    """抽样检查抠像后 alpha：裁切框外越界（拦截）与最终画幅上/左/右 2px 贴边（告警）。"""
+    chroma_color, despill_type = _parse_bg_chroma(bg, chroma)
+    filters = []
+    if not already_transparent:
+        filters.append(f"chromakey={chroma_color}:{similarity}:{blend}")
+        filters.append(f"despill=type={despill_type}:mix=0.5:expand=0")
+    filters.extend([
+        "format=yuva420p",
+        "lutyuv=a='if(lt(val,8),0,val)'",
+        f"fps={INSPECT_FPS}",
+        "alphaextract",
+        "format=gray",
+    ])
+    cmd = [ffmpeg, "-v", "error", "-i", str(src)]
+    if duration is not None:
+        cmd.extend(["-t", str(duration)])
+    cmd.extend(["-vf", ",".join(filters), "-f", "rawvideo", "-"])
+
+    res = subprocess.run(cmd, capture_output=True)
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace")[-600:]
+        raise RuntimeError(f"ffmpeg 抽帧检测失败：\n{err}")
+
+    frame_bytes = iw * ih
+    raw = res.stdout
+    n_frames = len(raw) // frame_bytes
+    if n_frames == 0:
+        return {"oob": {}, "edge": {"top": 0, "left": 0, "right": 0}, "framesChecked": 0}
+
+    if crop_mode == "bottom_square":
+        cx0, cy0, cw, ch = 0, ih - iw, iw, iw
+    elif crop_mode == "center_square":
+        cx0, cy0, cw, ch = (iw - ih) // 2, 0, ih, ih
+    else:
+        cx0, cy0, cw, ch = 0, 0, iw, ih
+
+    border_x = max(EDGE_STRIP_PX, round(EDGE_STRIP_PX * cw / tw))
+    border_y = max(EDGE_STRIP_PX, round(EDGE_STRIP_PX * ch / th))
+    border_x = min(border_x, cw)
+    border_y = min(border_y, ch)
+
+    max_oob = {"top": 0, "left": 0, "right": 0}
+    max_edge = {"top": 0, "left": 0, "right": 0}
+    for idx in range(n_frames):
+        buf = raw[idx * frame_bytes : (idx + 1) * frame_bytes]
+        alpha = Image.frombytes("L", (iw, ih), buf)
+        if crop_mode == "bottom_square":
+            top_oob = _count_fg(alpha, (0, 0, iw, ih - iw))
+            if top_oob > max_oob["top"]:
+                max_oob["top"] = top_oob
+        elif crop_mode == "center_square":
+            left_oob = _count_fg(alpha, (0, 0, cx0, ih))
+            right_oob = _count_fg(alpha, (cx0 + cw, 0, iw, ih))
+            if left_oob > max_oob["left"]:
+                max_oob["left"] = left_oob
+            if right_oob > max_oob["right"]:
+                max_oob["right"] = right_oob
+
+        top_edge = _count_fg(alpha, (cx0, cy0, cx0 + cw, cy0 + border_y))
+        left_edge = _count_fg(alpha, (cx0, cy0, cx0 + border_x, cy0 + ch))
+        right_edge = _count_fg(alpha, (cx0 + cw - border_x, cy0, cx0 + cw, cy0 + ch))
+        if top_edge > max_edge["top"]:
+            max_edge["top"] = top_edge
+        if left_edge > max_edge["left"]:
+            max_edge["left"] = left_edge
+        if right_edge > max_edge["right"]:
+            max_edge["right"] = right_edge
+
+    return {"oob": max_oob, "edge": max_edge, "framesChecked": n_frames}
+
+
 def cmd_cover(args: argparse.Namespace) -> None:
     src = Path(args.input)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     margin = max(0.0, min(0.35, float(args.margin)))
+    raw_w = getattr(args, "width", None)
+    raw_h = getattr(args, "height", None)
+    if (raw_w is None) != (raw_h is None):
+        raise ValueError("--width 与 --height 必须同时指定")
+    if raw_w is not None and raw_h is not None:
+        tw, th = int(raw_w), int(raw_h)
+        if not is_square_aspect(tw, th):
+            raise ValueError(f"cover 宽高比必须为 1:1（误差 ≤ 1%），收到 {tw}×{th}")
+    else:
+        size = int(getattr(args, "size", None) or DEFAULT_SHORT_SIDE)
+        tw, th = aspect_dimensions("1:1", size)
     with Image.open(src) as img:
         rgba = img.convert("RGBA")
-        # 裁切透明边缘，按 12:13 脚底居中 contain 放到目标画布（可预留顶部与左右动作安全边距）
+        # 裁切透明边缘，按 1:1 脚底居中 contain 放到目标画布（保留顶部与左右动作安全边距）
         bbox = rgba.getbbox()
         if bbox:
             rgba = rgba.crop(bbox)
-        tw, th = args.width, args.height
         avail_w = max(1, round(tw * (1.0 - 2.0 * margin)))
         avail_h = max(1, round(th * (1.0 - margin)))
         scale = min(avail_w / rgba.width, avail_h / rgba.height)
@@ -328,19 +545,77 @@ def cmd_convert(args: argparse.Namespace) -> None:
         raise RuntimeError("未找到 ffmpeg，请先安装 ffmpeg 并加入 PATH")
     src = Path(args.input)
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
 
-    tw, th = args.width, args.height
+    tw, th, target_aspect, size_hint = _resolve_convert_target(args)
+    iw, ih = _probe_video_dimensions(src)
+    src_aspect = classify_aspect(iw, ih)
+
+    crop_mode: Optional[str] = None
+    crop_filter: Optional[str] = None
+    if target_aspect == "1:1" and src_aspect == "9:16":
+        crop_mode = "bottom_square"
+        crop_filter = "crop=iw:iw:0:ih-iw"
+    elif target_aspect == "1:1" and src_aspect == "16:9":
+        crop_mode = "center_square"
+        crop_filter = "crop=ih:ih:(iw-ih)/2:0"
+
+    inspection = _inspect_foreground_alpha(
+        ffmpeg,
+        src,
+        iw=iw,
+        ih=ih,
+        tw=tw,
+        th=th,
+        bg=args.bg,
+        chroma=args.chroma,
+        similarity=args.similarity,
+        blend=args.blend,
+        duration=args.duration,
+        already_transparent=args.already_transparent,
+        crop_mode=crop_mode,
+    )
+
+    if crop_mode is not None:
+        min_oob = max(OOB_MIN_PIXELS, math.ceil(iw * ih * OOB_MIN_AREA_RATIO))
+        oob = inspection["oob"]
+        hit_dirs = [d for d in ("top", "left", "right") if oob.get(d, 0) >= min_oob]
+        if hit_dirs:
+            suggest_aspect = "9:16" if crop_mode == "bottom_square" else "16:9"
+            dir_labels = {"top": "顶部", "left": "左侧", "right": "右侧"}
+            detail = "、".join(f"{dir_labels[d]}({oob[d]} px)" for d in hit_dirs)
+            bg_flag = f"--bg {args.bg}" if args.bg else f"--chroma {args.chroma}"
+            reuse_cmd = (
+                f"python skills/tomo-hatch-pet/scripts/webm_pet.py convert "
+                f'--input "{src}" --out "{out}" {bg_flag} '
+                f"--aspect {suggest_aspect} --size {size_hint}"
+            )
+            raise ValueError(
+                f"前景越界拦截：{src.name}（{iw}×{ih}）裁切为 1:1 时在 {detail} 检测到有效前景"
+                f"（阈值 ≥ {min_oob} px），已中止转码且未生成 {out.name}。\n"
+                f"可直接复用已有原视频并改用 --aspect {suggest_aspect} 重转，无需重新调用图生视频 API：\n"
+                f"  {reuse_cmd}"
+            )
+
+    edge = inspection["edge"]
+    edge_clipped = {k: v >= EDGE_MIN_PIXELS for k, v in edge.items()}
+    has_edge_clip = any(edge_clipped.values())
+    if has_edge_clip:
+        clipped_detail = "、".join(f"{k}({edge[k]} px)" for k, v in edge_clipped.items() if v)
+        print(
+            f"[webm_pet] 警告：{out.name} 最终画幅 2px 边缘检测到贴边前景：{clipped_detail}",
+            file=sys.stderr,
+        )
+
+    out.parent.mkdir(parents=True, exist_ok=True)
     chroma_color, despill_type = _parse_bg_chroma(args.bg, args.chroma)
     filters = []
     if not args.already_transparent:
         filters.append(f"chromakey={chroma_color}:{args.similarity}:{args.blend}")
         filters.append(f"despill=type={despill_type}:mix=0.5:expand=0")
-    if args.crop_12x13:
-        # 从居中垫有 12:13 画面的 9:16 / 16:9 / 1:1 视频中裁出精确 12:13 区域，避免画面被缩成细条
-        filters.append("crop='min(iw,ih*12/13)':'min(ih,iw*13/12)':'(iw-ow)/2':'(ih-oh)/2'")
+    filters.append("format=yuva420p")
+    if crop_filter:
+        filters.append(crop_filter)
     filters.extend([
-        "format=yuva420p",
         f"scale={tw}:{th}:force_original_aspect_ratio=decrease:flags=lanczos",
         f"pad={tw}:{th}:(ow-iw)/2:oh-ih:color=0x00000000",
         # lanczos/bicubic 会把 alpha=0 抬成 1~3；这点底噪会让按 alpha>0 取剪影的白描边把整张画布叠出一层透明膜
@@ -365,7 +640,12 @@ def cmd_convert(args: argparse.Namespace) -> None:
     if res.returncode != 0:
         raise RuntimeError(f"ffmpeg 转码失败：\n{res.stderr[-800:]}")
     probe = probe_webm_file(out)
-    print(json.dumps({"ok": True, "out": str(out), **probe}, ensure_ascii=False))
+    payload: dict = {"ok": True, "out": str(out), **probe}
+    if target_aspect:
+        payload["aspect"] = target_aspect
+    if has_edge_clip:
+        payload["edgeClipped"] = edge_clipped
+    print(json.dumps(payload, ensure_ascii=False))
 
 
 def cmd_package(args: argparse.Namespace) -> None:
@@ -376,7 +656,8 @@ def cmd_package(args: argparse.Namespace) -> None:
         raise ValueError(f"{src_dir} 下缺少 cover.webp 或 cover.png")
     with Image.open(cover) as im:
         cw, ch = im.size
-    cover_ratio = cw / ch
+    if not is_square_aspect(cw, ch):
+        raise ValueError(f"{cover.name}（{cw}×{ch}）宽高比必须为 1:1（误差 ≤ 1%）")
 
     states_dir = src_dir / "states"
     if not states_dir.is_dir():
@@ -389,9 +670,11 @@ def cmd_package(args: argparse.Namespace) -> None:
         rels: list[str] = []
         for p in ([single] if single.is_file() else []) + variants:
             probe = probe_webm_file(p)
-            vr = probe["width"] / probe["height"]
-            if abs(vr - cover_ratio) / max(vr, cover_ratio) > 0.01:
-                raise ValueError(f"{p.name} 与 {cover.name} 宽高比不一致")
+            if classify_aspect(probe["width"], probe["height"]) is None:
+                raise ValueError(
+                    f"{p.name}（{probe['width']}×{probe['height']}）画幅不合法；"
+                    f"仅允许 {' / '.join(WEBM_ALLOWED_ASPECTS)}（误差 ≤ 1%）"
+                )
             rels.append(f"states/{p.name}")
         if rels:
             states[state] = rels[0] if len(rels) == 1 else rels
@@ -403,9 +686,11 @@ def cmd_package(args: argparse.Namespace) -> None:
     extras: list[str] = []
     for p in sorted(states_dir.glob("extra-*.webm")):
         probe = probe_webm_file(p)
-        vr = probe["width"] / probe["height"]
-        if abs(vr - cover_ratio) / max(vr, cover_ratio) > 0.01:
-            raise ValueError(f"{p.name} 与 {cover.name} 宽高比不一致")
+        if classify_aspect(probe["width"], probe["height"]) is None:
+            raise ValueError(
+                f"{p.name}（{probe['width']}×{probe['height']}）画幅不合法；"
+                f"仅允许 {' / '.join(WEBM_ALLOWED_ASPECTS)}（误差 ≤ 1%）"
+            )
         extras.append(f"states/{p.name}")
 
     # 重置目标目录中的身体段文件后整体写入
@@ -444,12 +729,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="tomo-webm 身体段制作工具")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_cover = sub.add_parser("cover", help="生成 12:13 透明 cover.webp")
+    p_cover = sub.add_parser("cover", help="生成 1:1 透明 cover.webp")
     p_cover.add_argument("--input", required=True)
     p_cover.add_argument("--out", required=True)
-    p_cover.add_argument("--width", type=int, default=384)
-    p_cover.add_argument("--height", type=int, default=416)
-    p_cover.add_argument("--margin", type=float, default=0.0, help="四周动作安全留白比例（0~0.35）")
+    p_cover.add_argument("--size", type=int, default=DEFAULT_SHORT_SIDE, help="1:1 边长（默认 432）")
+    p_cover.add_argument("--width", type=int, default=None, help="显式覆盖输出宽度（需与 --height 同传且为 1:1）")
+    p_cover.add_argument("--height", type=int, default=None, help="显式覆盖输出高度（需与 --width 同传且为 1:1）")
+    p_cover.add_argument("--margin", type=float, default=0.08, help="左右与顶部动作安全留白比例（0~0.35，脚底贴底 0%%）")
 
     p_conv = sub.add_parser("convert", help="纯色幕布抠像并压制透明 VP9 WebM")
     p_conv.add_argument("--input", required=True)
@@ -458,13 +744,14 @@ def main() -> None:
     p_conv.add_argument("--chroma", default="0x00FF00")
     p_conv.add_argument("--similarity", type=float, default=0.14)
     p_conv.add_argument("--blend", type=float, default=0.04)
-    p_conv.add_argument("--width", type=int, default=384)
-    p_conv.add_argument("--height", type=int, default=416)
+    p_conv.add_argument("--aspect", choices=WEBM_ALLOWED_ASPECTS, default=DEFAULT_ASPECT, help="目标输出画幅（默认 1:1）")
+    p_conv.add_argument("--size", type=int, default=DEFAULT_SHORT_SIDE, help="目标短边像素（默认 432，可选 360 / 540）")
+    p_conv.add_argument("--width", type=int, default=None, help="显式覆盖输出宽度（需与 --height 同传）")
+    p_conv.add_argument("--height", type=int, default=None, help="显式覆盖输出高度（需与 --width 同传）")
     p_conv.add_argument("--fps", type=int, default=24)
     p_conv.add_argument("--bitrate", default="450k")
     p_conv.add_argument("--crf", type=int, default=28)
     p_conv.add_argument("--duration", type=float, default=None, help="可选最大截取秒数（需满足 0.3~15 秒上限）")
-    p_conv.add_argument("--crop-12x13", action="store_true", help="按居中 12:13 画幅裁切输入视频（适配 9:16/16:9 模型输出）")
     p_conv.add_argument("--already-transparent", action="store_true")
 
     p_pkg = sub.add_parser("package", help="校验并落盘 tomo-webm 身体段到角色目录")

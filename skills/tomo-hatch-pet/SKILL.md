@@ -20,8 +20,8 @@ description: Create transparent tomo-webm desktop pets (`cover.webp` + `states/*
 ## 制作流程
 
 1. **检查后端**：`<py> <skill>/scripts/i2v.py check`，按 `references/providers.md` 选定用户已配置 Key 的后端。
-2. **准备基准图**：先按 `references/style-presets.md` 让用户选定风格预设；再按 `references/prompt-templates.md` 的通用基准图模板写 `<work>/base-prompt.md`，得到主体完整、正微侧立姿、透明底的全身图 `<work>/canonical-base.png`（即 `idle` 基准帧）；来源可为用户提供、Agent 内置图像工具，或 `<skill>/vendor/image_gen.py`（`generate` / `edit`，见 `--help`）。
-3. **确认设计并生成基准帧**：按 `references/prompt-templates.md` 与用户确认每个状态的动作与姿势，写入 `<work>/prompts.json` 与 `<work>/base-prompts/<state>.md`；以 `canonical-base.png` 为源编辑生成 `<work>/bases/<state>.png`，运行 `<py> <skill>/scripts/i2v.py sheet --work <work>`，把基准图与总览图交给用户确认。
-4. **试跑 `idle`**：`<py> <skill>/scripts/i2v.py generate --base <work>/canonical-base.png --work <work> --provider <后端ID>`，展示 `cover.webp` 与 `states/idle.webm` 给用户确认。可用 `--dry-run` 预览最终提示词；角色主色含亮绿时加 `--bg blue`。
+2. **准备基准图**：先按 `references/style-presets.md` 让用户选定风格预设；再按 `references/prompt-templates.md` 的通用基准图模板写 `<work>/base-prompt.md`，得到主体完整、正微侧立姿、透明底的全身图 `<work>/base.png`（即 `idle` 基准帧），并同步留存到角色目录 `characters/<角色名>/base.png`；来源可为用户提供、Agent 内置图像工具，或 `<skill>/vendor/image_gen.py`（`generate` / `edit`，见 `--help`）。
+3. **确认设计并生成基准帧**：按 `references/prompt-templates.md` 与用户确认每个状态的动作、姿势与画幅（默认 `1:1`，跳跃/悬空建议 `9:16`，横向大动作可选 `16:9`），写入 `<work>/prompts.json` 与 `<work>/base-prompts/<state>.md`；以 `base.png` 为源编辑生成 `<work>/bases/<state>.png`，运行 `<py> <skill>/scripts/i2v.py sheet --work <work>`，把基准图与总览图（含各状态画幅标签）交给用户确认。
+4. **试跑 `idle`**：`<py> <skill>/scripts/i2v.py generate --base <work>/base.png --work <work> --provider <后端ID>`，展示 `cover.webp` 与 `states/idle.webm` 给用户确认。可用 `--dry-run` 预览最终提示词与画幅；临时覆盖画幅加 `--aspect {1:1,9:16,16:9}`；角色主色含亮绿时加 `--bg blue`。
 5. **批量与重抽**：用户确认 `idle` 后加 `--all` 生成剩余核心动作（已成功的自动跳过）。经用户同意后，重抽单条加 `--states <state> --force`；新增 `extra-*.webm` 用 `--states extra-<name>`。外部生成的视频用 `webm_pet.py cover` / `convert` 转码进 `<work>/states/`。
-6. **校验落盘**：`<py> <skill>/scripts/webm_pet.py package --source-dir <work> --out-dir characters/<角色名> --name "<角色名>"`。
+6. **校验落盘**：`<py> <skill>/scripts/webm_pet.py package --source-dir <work> --out-dir characters/<角色名> --name "<角色名>"`，并确保基准图 `base.png`（及需要复用的 `bases/`）位于 `characters/<角色名>/` 下；`bases/` 与 `states/*.webm` 不加入 git。

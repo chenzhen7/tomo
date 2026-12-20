@@ -36,8 +36,10 @@ MARKET_MAX_MB = 200
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from webm_probe import (  # noqa: E402
+    WEBM_ALLOWED_ASPECTS,
     WEBM_COVER_MAX_BYTES,
-    check_aspect_ratio_match,
+    classify_webm_aspect,
+    is_square_aspect,
     missing_webm_core_states,
     parse_webm_pet_json,
     probe_image_dimensions,
@@ -199,7 +201,12 @@ def main() -> None:
                     else:
                         try:
                             cover_dim = probe_image_dimensions(cover_bytes, cover_rel)
-                            webm_body_files.append(cover_rel)
+                            if not is_square_aspect(cover_dim):
+                                errors.append(
+                                    f"封面 {cover_rel}（{cover_dim[0]}×{cover_dim[1]}）宽高比必须为 1:1（误差 ≤ 1%）"
+                                )
+                            else:
+                                webm_body_files.append(cover_rel)
                         except ValueError as err:
                             errors.append(str(err))
                             cover_dim = None
@@ -224,12 +231,10 @@ def main() -> None:
                         v_bytes = f.read()
                     try:
                         v_probe = validate_webm_bytes(v_bytes, rel)
-                        if cover_dim and not check_aspect_ratio_match(
-                            cover_dim, (v_probe["width"], v_probe["height"])
-                        ):
+                        if classify_webm_aspect((v_probe["width"], v_probe["height"])) is None:
                             errors.append(
-                                f"{rel}（{v_probe['width']}×{v_probe['height']}）与封面 {cover_rel}"
-                                f"（{cover_dim[0]}×{cover_dim[1]}）宽高比不一致"
+                                f"{rel}（{v_probe['width']}×{v_probe['height']}）画幅不合法；"
+                                f"仅允许 {' / '.join(WEBM_ALLOWED_ASPECTS)}（误差 ≤ 1%）"
                             )
                         else:
                             webm_body_files.append(rel)

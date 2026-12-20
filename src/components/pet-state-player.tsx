@@ -9,6 +9,10 @@ import { sheetStateOf } from "@/lib/pet-sheet"
 import { usePetSheet } from "@/lib/use-pet-sheet"
 import { cn } from "@/lib/utils"
 import {
+  classifyWebmAspect,
+  type WebmAspectRatio,
+} from "@/shared/webm-probe"
+import {
   PET_STATE_FRAME_MS,
   PET_STATE_LABEL,
   PET_STATE_ROWS,
@@ -149,6 +153,85 @@ export function PetStateChoices({
   )
 }
 
+const WEBM_STAGE_BOX_STYLE: Record<WebmAspectRatio, React.CSSProperties> = {
+  "1:1": { width: "56.25%", height: "56.25%" },
+  "9:16": { width: "56.25%", height: "100%" },
+  "16:9": { width: "100%", height: "56.25%" },
+}
+
+/**
+ * 方形等比基准展台（契约：docs/contracts/WebM宠物包格式.md §3）。
+ * 1:1 占 56.25%×56.25%、9:16 占 56.25%×100%、16:9 占 100%×56.25%，均底边居中对齐，
+ * 切换三种画幅时人物站姿大小与脚底基线恒定。
+ */
+export function WebmStage({
+  videoUrl,
+  posterUrl,
+  alt,
+  width,
+  height,
+  className,
+}: {
+  videoUrl: string | null
+  posterUrl?: string | null
+  alt: string
+  width?: number
+  height?: number
+  className?: string
+}) {
+  const knownAspect =
+    width && height ? classifyWebmAspect({ width, height }) : null
+  const [metaAspect, setMetaAspect] = React.useState<{
+    url: string
+    aspect: WebmAspectRatio
+  } | null>(null)
+  const resolvedAspect: WebmAspectRatio =
+    knownAspect ??
+    (metaAspect && metaAspect.url === videoUrl ? metaAspect.aspect : "1:1")
+  const mediaReady =
+    !videoUrl || knownAspect !== null || (metaAspect !== null && metaAspect.url === videoUrl)
+
+  return (
+    <div className={cn("relative shrink-0 overflow-visible", className)}>
+      {videoUrl ? (
+        <video
+          key={videoUrl}
+          src={videoUrl}
+          poster={posterUrl ?? undefined}
+          muted
+          loop
+          autoPlay
+          playsInline
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              const detected = classifyWebmAspect({
+                width: v.videoWidth,
+                height: v.videoHeight,
+              })
+              if (detected) {
+                setMetaAspect({ url: videoUrl, aspect: detected })
+              }
+            }
+          }}
+          style={WEBM_STAGE_BOX_STYLE[resolvedAspect]}
+          className={cn(
+            "absolute bottom-0 left-1/2 -translate-x-1/2 object-contain transition-opacity duration-75",
+            mediaReady ? "opacity-100" : "opacity-0",
+          )}
+        />
+      ) : posterUrl ? (
+        <img
+          src={posterUrl}
+          alt={alt}
+          style={WEBM_STAGE_BOX_STYLE["1:1"]}
+          className="absolute bottom-0 left-1/2 -translate-x-1/2 object-contain"
+        />
+      ) : null}
+    </div>
+  )
+}
+
 /** 市场详情把角色简介与动作列表并排展示，图集加载成功后才允许选动作。 */
 export function PetStatePlayer({
   sheetUrl,
@@ -219,24 +302,12 @@ export function PetStatePlayer({
           <span className="text-xs">图集无法渲染</span>
         </div>
       ) : isWebm ? (
-        activeVideoUrl ? (
-          <video
-            key={activeVideoUrl}
-            src={activeVideoUrl}
-            poster={coverImageUrl ?? undefined}
-            muted
-            loop
-            autoPlay
-            playsInline
-            className="aspect-[12/13] h-65 shrink-0 object-contain"
-          />
-        ) : (
-          <img
-            src={coverImageUrl ?? undefined}
-            alt={name}
-            className="aspect-[12/13] h-65 shrink-0 object-contain"
-          />
-        )
+        <WebmStage
+          videoUrl={activeVideoUrl}
+          posterUrl={coverImageUrl}
+          alt={name}
+          className="size-64"
+        />
       ) : (
         /* 只画宠物，不铺底色：那层底色是给"框"用的，而宠物窗口里本来就什么都没有——
            桌面上看到的就是这只宠物浮在桌面背景上，这里预览的也该是同一件事 */

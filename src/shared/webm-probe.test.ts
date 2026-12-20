@@ -3,24 +3,38 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 
 import {
-  checkAspectRatioMatch,
+  classifyWebmAspect,
+  isSquareAspect,
   probeImageDimensions,
   probeWebm,
   validateWebmBuffer,
 } from "./webm-probe"
 
-const FIXTURE_PATH = path.resolve(__dirname, "__fixtures__/test-alpha.webm")
+const FIXTURE_DIR = path.resolve(__dirname, "__fixtures__")
+const FIXTURE_PATH = path.join(FIXTURE_DIR, "test-alpha.webm")
+const FIXTURE_9X16_PATH = path.join(FIXTURE_DIR, "test-alpha-9x16.webm")
+const FIXTURE_16X9_PATH = path.join(FIXTURE_DIR, "test-alpha-16x9.webm")
 
 describe("webm-probe", () => {
-  it("解析真实 ffmpeg 产出的 VP9 yuva420p WebM 夹具", () => {
-    const buf = new Uint8Array(fs.readFileSync(FIXTURE_PATH))
-    const result = validateWebmBuffer(buf, "test-alpha.webm")
-    expect(result.codec).toBe("V_VP9")
-    expect(result.alphaMode).toBe(1)
-    expect(result.width).toBe(192)
-    expect(result.height).toBe(208)
-    expect(result.durationMs).toBeGreaterThanOrEqual(450)
-    expect(result.durationMs).toBeLessThanOrEqual(600)
+  it("解析真实 ffmpeg 产出的 1:1 / 9:16 / 16:9 VP9 yuva420p WebM 夹具", () => {
+    const square = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_PATH)), "test-alpha.webm")
+    expect(square.codec).toBe("V_VP9")
+    expect(square.alphaMode).toBe(1)
+    expect(square.width).toBe(144)
+    expect(square.height).toBe(144)
+    expect(classifyWebmAspect(square)).toBe("1:1")
+    expect(square.durationMs).toBeGreaterThanOrEqual(450)
+    expect(square.durationMs).toBeLessThanOrEqual(600)
+
+    const tall = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_9X16_PATH)), "test-alpha-9x16.webm")
+    expect(tall.width).toBe(144)
+    expect(tall.height).toBe(256)
+    expect(classifyWebmAspect(tall)).toBe("9:16")
+
+    const wide = validateWebmBuffer(new Uint8Array(fs.readFileSync(FIXTURE_16X9_PATH)), "test-alpha-16x9.webm")
+    expect(wide.width).toBe(256)
+    expect(wide.height).toBe(144)
+    expect(classifyWebmAspect(wide)).toBe("16:9")
   })
 
   it("拒绝非 EBML / 假后缀文件", () => {
@@ -44,17 +58,23 @@ describe("webm-probe", () => {
     expect(() => validateWebmBuffer(copy, "opaque.webm")).toThrow(/AlphaMode=1/)
   })
 
-  it("解析 PNG 宽高并校验宽高比误差 <= 1%", () => {
-    // 最小合法 PNG 头部 (384x416)
+  it("解析 PNG 宽高并校验 1:1 封面与三档视频画幅（误差 <= 1%）", () => {
+    // 最小合法 PNG 头部 (432x432)
     const png = new Uint8Array(24)
     png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
     const view = new DataView(png.buffer)
-    view.setUint32(16, 384, false)
-    view.setUint32(20, 416, false)
+    view.setUint32(16, 432, false)
+    view.setUint32(20, 432, false)
 
     const dim = probeImageDimensions(png, "cover.png")
-    expect(dim).toEqual({ width: 384, height: 416 })
-    expect(checkAspectRatioMatch(dim, { width: 192, height: 208 })).toBe(true)
-    expect(checkAspectRatioMatch(dim, { width: 300, height: 300 })).toBe(false)
+    expect(dim).toEqual({ width: 432, height: 432 })
+    expect(isSquareAspect(dim)).toBe(true)
+    expect(isSquareAspect({ width: 192, height: 208 })).toBe(false)
+
+    expect(classifyWebmAspect({ width: 432, height: 432 })).toBe("1:1")
+    expect(classifyWebmAspect({ width: 432, height: 768 })).toBe("9:16")
+    expect(classifyWebmAspect({ width: 768, height: 432 })).toBe("16:9")
+    expect(classifyWebmAspect({ width: 192, height: 208 })).toBeNull()
+    expect(classifyWebmAspect({ width: 640, height: 480 })).toBeNull()
   })
 })

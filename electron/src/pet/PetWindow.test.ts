@@ -140,15 +140,15 @@ beforeEach(() => {
 describe("PetWindow 展示大小", () => {
   it("首次显示和重建窗口都读取已保存的大小，并在图集之前下发尺寸", () => {
     const { pet, win, ready } = setup(150)
-    expect(win.bounds.width).toBe(400)
-    expect(win.bounds.height).toBe(486)
+    expect(win.bounds.width).toBe(556)
+    expect(win.bounds.height).toBe(601)
     ready()
     expect(win.webContents.send.mock.calls[0]).toEqual([IPC.petSetScale, 150])
     expect(win.showInactive).toHaveBeenCalledOnce()
     pet.applySource(null)
     pet.applySource("tomo-res://char/2/spritesheet.png")
     const next = state.windows[1]
-    expect(next.bounds.width).toBe(400)
+    expect(next.bounds.width).toBe(556)
     next.webContents.emit("did-finish-load")
     expect(next.webContents.send).toHaveBeenCalledWith(IPC.petSetScale, 150)
   })
@@ -159,7 +159,7 @@ describe("PetWindow 展示大小", () => {
     win.webContents.send.mockClear()
     setScale(150)
     pet.refreshScale()
-    expect(win.bounds).toEqual({ x: 396, y: 368, width: 400, height: 486 })
+    expect(win.bounds).toEqual({ x: 318, y: 253, width: 556, height: 601 })
     expect(settings.getPetPosition()).toEqual({ x: 452, y: 496 })
     expect(win.webContents.send).toHaveBeenCalledWith(IPC.petSetScale, 150)
     expect(
@@ -223,7 +223,7 @@ describe("PetWindow 展示大小", () => {
     setScale(150)
     pet.refreshScale()
     pet.resetPosition()
-    expect(win.bounds).toEqual({ x: 1520, y: 568, width: 400, height: 486 })
+    expect(win.bounds).toEqual({ x: 1364, y: 453, width: 556, height: 601 })
     emit(IPC.petDragStart, { x: 1600, y: 800 })
     emit(IPC.petDragMove, { x: 5000, y: 5000 })
     emit(IPC.petDragEnd)

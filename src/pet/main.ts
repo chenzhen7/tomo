@@ -56,14 +56,17 @@ const ctx = canvas.getContext("2d")!
 let layout = petLayout()
 
 function applyLayout() {
-  const { bodySize, bodyOffset } = layout
-  canvas.style.width = `${bodySize.width}px`
-  canvas.style.height = `${bodySize.height}px`
+  const { bodySize, bodyOffset, stageSize, stageOffset } = layout
+  canvas.style.width = `${stageSize.width}px`
+  canvas.style.height = `${stageSize.height}px`
   const style = document.documentElement.style
   style.setProperty("--pet-body-x", `${bodyOffset.x}px`)
   style.setProperty("--pet-body-y", `${bodyOffset.y}px`)
   style.setProperty("--pet-body-width", `${bodySize.width}px`)
   style.setProperty("--pet-body-height", `${bodySize.height}px`)
+  style.setProperty("--pet-stage-x", `${stageOffset.x}px`)
+  style.setProperty("--pet-stage-width", `${stageSize.width}px`)
+  style.setProperty("--pet-stage-height", `${stageSize.height}px`)
   style.setProperty("--pet-bubble-width", `${PET_BUBBLE_WIDTH}px`)
 }
 applyLayout()
@@ -354,8 +357,8 @@ const silhouetteCtx = silhouetteCanvas.getContext("2d")!
  */
 function syncBackingStore(): boolean {
   const dpr = window.devicePixelRatio || 1
-  const width = Math.max(1, Math.round(layout.bodySize.width * dpr))
-  const height = Math.max(1, Math.round(layout.bodySize.height * dpr))
+  const width = Math.max(1, Math.round(layout.stageSize.width * dpr))
+  const height = Math.max(1, Math.round(layout.stageSize.height * dpr))
   if (canvas.width === width && canvas.height === height) return false
   // 改尺寸会清空画布并重置上下文状态；主循环据此知道必须整帧重画
   canvas.width = width
@@ -435,8 +438,12 @@ function scheduleVideoFrame(video: HTMLVideoElement) {
   }
 }
 
-/** 按脚底居中 contain 将视频帧画到目标画布 */
-function drawContainVideo(
+/**
+ * 短边对齐 `1:1` 站姿基准框 + 脚底居中绘制 WebM 帧：
+ * 9:16 向上溢出、16:9 左右对称溢出，切动作人物大小恒定。
+ * 公式见 docs/contracts/WebM宠物包格式.md §3。
+ */
+function drawAlignedWebmVideo(
   target: CanvasRenderingContext2D,
   video: HTMLVideoElement,
   inset: number,
@@ -444,14 +451,14 @@ function drawContainVideo(
   const vw = video.videoWidth
   const vh = video.videoHeight
   if (!vw || !vh) return
+  const dpr = window.devicePixelRatio || 1
   const { width, height } = target.canvas
-  const availW = Math.max(1, width - inset * 2)
-  const availH = Math.max(1, height - inset * 2)
-  const scale = Math.min(availW / vw, availH / vh)
-  const dw = vw * scale
-  const dh = vh * scale
-  const dx = inset + (availW - dw) / 2
-  const dy = inset + (availH - dh)
+  const baseSizeDev = Math.max(1, layout.bodySize.height * dpr - inset * 2)
+  const drawScale = baseSizeDev / Math.min(vw, vh)
+  const dw = vw * drawScale
+  const dh = vh * drawScale
+  const dx = (width - dw) / 2
+  const dy = height - inset - dh
   target.clearRect(0, 0, width, height)
   target.imageSmoothingEnabled = true
   target.imageSmoothingQuality = "high"
@@ -577,7 +584,12 @@ function drawSprite(
   inset: number,
 ) {
   if (!sheet || !geo) return
+  const dpr = window.devicePixelRatio || 1
   const { width, height } = target.canvas
+  const dw = Math.max(1, layout.bodySize.width * dpr - inset * 2)
+  const dh = Math.max(1, layout.bodySize.height * dpr - inset * 2)
+  const dx = (width - dw) / 2
+  const dy = height - inset - dh
   target.clearRect(0, 0, width, height)
   target.imageSmoothingEnabled = true
   target.imageSmoothingQuality = "high"
@@ -587,10 +599,10 @@ function drawSprite(
     row * geo.frameH,
     geo.frameW,
     geo.frameH,
-    inset,
-    inset,
-    width - inset * 2,
-    height - inset * 2,
+    dx,
+    dy,
+    dw,
+    dh,
   )
 }
 
@@ -656,10 +668,10 @@ function paintWebmFrame(video: HTMLVideoElement) {
   if (video.readyState < 2) return
   syncBackingStore()
   const inset = outlineInset()
-  drawContainVideo(artCtx, video, inset)
+  drawAlignedWebmVideo(artCtx, video, inset)
   stripLowAlpha(artCtx)
   drawCompositeWithOutline(inset)
-  drawContainVideo(hitCtx, video, inset)
+  drawAlignedWebmVideo(hitCtx, video, inset)
   webmHitData = null
 }
 
@@ -816,7 +828,13 @@ let lastMouse: { x: number; y: number } | null = null
 let debugPanel: HTMLElement | null = null
 
 const toolbar = createPetToolbar({
-  getBodyRect: () => canvas.getBoundingClientRect(),
+  getBodyRect: () =>
+    new DOMRect(
+      layout.bodyOffset.x,
+      layout.bodyOffset.y,
+      layout.bodySize.width,
+      layout.bodySize.height,
+    ),
   onVisibilityChange: () => {
     if (pressed || dragging) return
     setInteractive(

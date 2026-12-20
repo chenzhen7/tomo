@@ -4,7 +4,8 @@ import { Alert02Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { PetPreview } from "@/components/pet-preview"
-import { PetNotice } from "@/components/pet-state-player"
+import { PetNotice, WebmStage } from "@/components/pet-state-player"
+import { classifyWebmAspect } from "@/shared/webm-probe"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { backend, toastError } from "@/lib/backend"
@@ -112,10 +113,22 @@ export function PetPanel({
     ? seconds(webmActiveClip?.durationMs ?? 0)
     : seconds(stateDurationMs(previewState))
 
+  const activeClipWidth = webmActiveClip?.width ?? webmBody?.meta.width ?? 0
+  const activeClipHeight = webmActiveClip?.height ?? webmBody?.meta.height ?? 0
+  const activeClipAspect =
+    activeClipWidth > 0 && activeClipHeight > 0
+      ? classifyWebmAspect({ width: activeClipWidth, height: activeClipHeight })
+      : null
+
   // 解出来才有得报，坏图时整块不出现（几何算不出来正是坏图的定义）
   const spec = webmBody
     ? [
-        { label: "分辨率", value: `${webmBody.meta.width} × ${webmBody.meta.height}` },
+        {
+          label: "当前分辨率",
+          value: activeClipAspect
+            ? `${activeClipWidth} × ${activeClipHeight} (${activeClipAspect})`
+            : `${activeClipWidth} × ${activeClipHeight}`,
+        },
         { label: "视频编码", value: webmBody.meta.codec },
         {
           label: "动作数",
@@ -179,24 +192,14 @@ export function PetPanel({
                 <span className="text-xs">图集无法渲染</span>
               </div>
             ) : webmBody ? (
-              webmActiveClip ? (
-                <video
-                  key={webmActiveClip.url}
-                  src={webmActiveClip.url}
-                  poster={webmBody.coverUrl}
-                  muted
-                  loop
-                  autoPlay
-                  playsInline
-                  className="aspect-[12/13] h-56 object-contain"
-                />
-              ) : (
-                <img
-                  src={webmBody.coverUrl}
-                  alt={character.name}
-                  className="aspect-[12/13] h-56 object-contain"
-                />
-              )
+              <WebmStage
+                videoUrl={webmActiveClip?.url ?? null}
+                posterUrl={webmBody.coverUrl}
+                alt={character.name}
+                width={webmActiveClip?.width}
+                height={webmActiveClip?.height}
+                className="size-56"
+              />
             ) : (
               <PetPreview
                 sheetUrl={sheetUrl}

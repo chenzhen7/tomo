@@ -227,8 +227,10 @@ describe("CharacterBodyService.read", () => {
       expect(desc.coverUrl).toContain("cover.png?v=")
       expect(desc.states.idle).toHaveLength(1)
       expect(desc.states.idle?.[0].durationMs).toBeGreaterThanOrEqual(450)
+      expect(desc.states.idle?.[0].width).toBe(144)
+      expect(desc.states.idle?.[0].height).toBe(144)
       expect(desc.extras).toHaveLength(1)
-      expect(desc.meta).toEqual({ width: 192, height: 208, codec: "V_VP9" })
+      expect(desc.meta).toEqual({ width: 144, height: 144, codec: "V_VP9" })
     }
 
     const readBack = s.body.read(id)

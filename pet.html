@@ -13,14 +13,15 @@
         background: transparent;
         user-select: none;
       }
-      /* 本体下方留出操作栏带，上方是气泡带（透明、穿透） */
+      /* 舞台覆盖 9:16 向上与 16:9 左右溢出；下方留操作栏带 */
       canvas {
         position: absolute;
-        left: var(--pet-body-x);
+        left: var(--pet-stage-x);
         bottom: var(--pet-toolbar-lane, 0px);
+        z-index: 1;
         display: block;
       }
-      /* 气泡底边距宠物头顶 6px；透明区域不参与命中检测 */
+      /* 气泡固定在 1:1 站姿头顶上方 6px，z-index 高于宠物防止高跳遮挡台词 */
       #bubble {
         position: absolute;
         left: calc(var(--pet-body-x) + (var(--pet-body-width) - var(--pet-bubble-width)) / 2);
@@ -28,6 +29,7 @@
         bottom: calc(
           var(--pet-toolbar-lane, 0px) + var(--pet-body-height, 208px) + 6px
         );
+        z-index: 2;
         display: flex;
         justify-content: center;
         opacity: 0;

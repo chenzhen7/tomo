@@ -16,7 +16,8 @@ import {
 } from "../../../src/shared/pet"
 import {
   WEBM_COVER_MAX_BYTES,
-  checkAspectRatioMatch,
+  classifyWebmAspect,
+  isSquareAspect,
   probeImageDimensions,
   validateWebmBuffer,
 } from "../../../src/shared/webm-probe"
@@ -433,6 +434,11 @@ export class CharacterArchiveService {
         throw new Error(`封面 ${parsed.cover} 体积超过 5MB 上限`)
       }
       const coverDim = probeImageDimensions(cover, parsed.cover)
+      if (!isSquareAspect(coverDim)) {
+        throw new Error(
+          `封面 ${parsed.cover}（${coverDim.width}×${coverDim.height}）宽高比必须为 1:1（误差 ≤ 1%）`,
+        )
+      }
 
       const videos = new Map<string, Uint8Array>()
       const allRels = [
@@ -449,9 +455,9 @@ export class CharacterArchiveService {
           throw new Error(`WebM 宠物包缺少动作视频：${rel}`)
         }
         const probe = validateWebmBuffer(buf, rel)
-        if (!checkAspectRatioMatch(coverDim, probe)) {
+        if (!classifyWebmAspect(probe)) {
           throw new Error(
-            `${rel}（${probe.width}×${probe.height}）与封面 ${parsed.cover}（${coverDim.width}×${coverDim.height}）宽高比不一致`,
+            `${rel}（${probe.width}×${probe.height}）画幅不合法，仅允许 1:1 / 9:16 / 16:9（误差 ≤ 1%）`,
           )
         }
         videos.set(rel, buf)

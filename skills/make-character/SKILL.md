@@ -21,9 +21,11 @@ characters/<角色名>/
 ├── persona.txt          # 人格提示词（作为系统提示词）
 ├── audio/               # tts.py 生成的语音（<事件>-<序号>.mp3）
 ├── references/          # ① 采集的官方立绘（步骤⑥ 的参考图；草稿，不进包）
+├── base.png   # 基准图 / idle 基准帧（留档，不进包）
+├── bases/               # 可选：各动作基准帧 <state>.png（本地留档，不进包、不入 git）
 ├── pet.json             # tomo-webm 身体段元数据
 ├── cover.webp           # 身体段静态封面（亦接受 cover.png）
-├── states/*.webm        # 身体段透明 VP9 视频（7+1 核心态 + 可选 review / extra-*）
+├── states/*.webm        # 身体段透明 VP9 视频（7+1 核心态 + 可选 review / extra-*；不入 git）
 ├── manifest.json        # pack.py 生成（version: 5）
 └── out/<角色名>.zip     # pack.py 产出的交付物（就是它，交给用户导入）
 ```
@@ -195,7 +197,7 @@ echo 'export FISH_AUDIO_API_KEY="<你的key>"' >> ~/.zshrc
 
 两条路径取得身体段（缺身体仍可打包供本地纯语音使用，但无法上架市场）：
 1. **以该角色为原型定制 `tomo-webm` 身体**（推荐）：加载与 `make-character` 同目录的 **`tomo-hatch-pet`** skill：
-   - 先准备基准静态图 `canonical-base.png`（用户自带 / Agent 生图 / `image_gen.py`）；
+   - 先准备基准静态图并保存到 `characters/<角色名>/base.png`（用户自带 / Agent 生图 / `image_gen.py`；不进包）；
    - 运行 `i2v.py check` 扫描图生视频密钥（MiniMax 海螺 / 通义万相 Wan / 可灵 Kling / Google Veo；若语言阶段已配 `MINIMAX_API_KEY` 可直接提示复用）；
    - 先用 `i2v.py generate` 试跑并验收 `idle.webm`，满意后加 `--all` 生成剩余 7 个核心动作；
    - 运行 `webm_pet.py package` 校验并落盘进 `characters/<角色名>/`。

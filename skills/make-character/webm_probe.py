@@ -17,6 +17,12 @@ WEBM_MAX_DIMENSION = 1920
 WEBM_MIN_DURATION_MS = 300
 WEBM_MAX_DURATION_MS = 15_000
 WEBM_ASPECT_TOLERANCE = 0.01
+WEBM_ALLOWED_ASPECTS = ("1:1", "9:16", "16:9")
+_WEBM_ASPECT_RATIOS = {
+    "1:1": 1.0,
+    "9:16": 9.0 / 16.0,
+    "16:9": 16.0 / 9.0,
+}
 
 WEBM_BODY_FORMAT = "tomo-webm"
 WEBM_BODY_VERSION = 1
@@ -394,10 +400,23 @@ def probe_image_dimensions(buf: bytes, label: str = "cover") -> tuple[int, int]:
     raise ValueError(f"{label} 不是有效的 PNG 或 WebP 图片")
 
 
-def check_aspect_ratio_match(a: tuple[int, int], b: tuple[int, int], tolerance: float = WEBM_ASPECT_TOLERANCE) -> bool:
-    ra = a[0] / a[1]
-    rb = b[0] / b[1]
-    return abs(ra - rb) / max(ra, rb) <= tolerance
+def _matches_ratio(dim: tuple[int, int], target_ratio: float, tolerance: float = WEBM_ASPECT_TOLERANCE) -> bool:
+    w, h = dim
+    if w <= 0 or h <= 0 or target_ratio <= 0:
+        return False
+    r = w / h
+    return abs(r - target_ratio) / max(r, target_ratio) <= tolerance
+
+
+def classify_webm_aspect(dim: tuple[int, int], tolerance: float = WEBM_ASPECT_TOLERANCE) -> str | None:
+    for aspect, ratio in _WEBM_ASPECT_RATIOS.items():
+        if _matches_ratio(dim, ratio, tolerance):
+            return aspect
+    return None
+
+
+def is_square_aspect(dim: tuple[int, int], tolerance: float = WEBM_ASPECT_TOLERANCE) -> bool:
+    return _matches_ratio(dim, 1.0, tolerance)
 
 
 def is_safe_rel_path(rel: object) -> bool:

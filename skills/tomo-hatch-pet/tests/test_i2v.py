@@ -73,21 +73,32 @@ class I2VProviderTests(unittest.TestCase):
         ).rstrip(b"=").decode("ascii")
         self.assertEqual(s_b64, expected_sig)
 
-    def test_prepare_i2v_canvas_green_blue_and_veo_9x16(self) -> None:
-        out_12x13 = self.tmp / "canvas-12x13.png"
-        w, h = i2v.prepare_i2v_canvas(self.img_path, out_12x13, bg="green", margin=0.08, target_aspect="12:13")
-        self.assertEqual((w, h), (720, 780))
-        with Image.open(out_12x13) as im:
+    def test_prepare_i2v_canvas_1x1_9x16_bottom_and_16x9_center(self) -> None:
+        out_1x1 = self.tmp / "canvas-1x1.png"
+        w, h = i2v.prepare_i2v_canvas(self.img_path, out_1x1, bg="green", margin=0.08, target_aspect="1:1")
+        self.assertEqual((w, h), (720, 720))
+        with Image.open(out_1x1) as im:
             self.assertEqual(im.mode, "RGB")
             self.assertEqual(im.getpixel((0, 0)), (0, 255, 0))
+            self.assertEqual(im.getpixel((360, 719)), (220, 80, 90))
 
         out_9x16 = self.tmp / "canvas-9x16.png"
         w2, h2 = i2v.prepare_i2v_canvas(self.img_path, out_9x16, bg="blue", margin=0.08, target_aspect="9:16")
         self.assertEqual((w2, h2), (720, 1280))
         with Image.open(out_9x16) as im:
             self.assertEqual(im.getpixel((0, 0)), (0, 0, 255))
-            # 人物主体的上下外侧纯幕布边距不小于居中区域外框
-            self.assertEqual(im.getpixel((360, 100)), (0, 0, 255))
+            # 1:1 内画布贴底放在 (0, 560)，顶部 560px 为纯幕布，脚底紧贴 y=1279
+            self.assertEqual(im.getpixel((360, 559)), (0, 0, 255))
+            self.assertEqual(im.getpixel((360, 1279)), (220, 80, 90))
+
+        out_16x9 = self.tmp / "canvas-16x9.png"
+        w3, h3 = i2v.prepare_i2v_canvas(self.img_path, out_16x9, bg="green", margin=0.08, target_aspect="16:9")
+        self.assertEqual((w3, h3), (1280, 720))
+        with Image.open(out_16x9) as im:
+            self.assertEqual(im.getpixel((100, 360)), (0, 255, 0))
+            self.assertEqual(im.getpixel((1180, 360)), (0, 255, 0))
+            # 水平居中放在 (280, 0)，脚底贴底 y=719
+            self.assertEqual(im.getpixel((640, 719)), (220, 80, 90))
 
     def test_minimax_h3_v2_default_with_last_frame(self) -> None:
         calls = []
@@ -468,6 +479,61 @@ class I2VProviderTests(unittest.TestCase):
         self.assertIn("Start in the exact pose", failed_prompt)
         self.assertNotIn("Start and end", failed_prompt)
 
+        tall_prompt = i2v.build_state_prompt("success", "does a joyful high hop", "green", aspect="9:16")
+        self.assertIn("bottom standing position", tall_prompt)
+        self.assertIn("space above", tall_prompt)
+        self.assertNotIn("centered with clean", tall_prompt)
+
+        wide_prompt = i2v.build_state_prompt("extra-roll", "rolls sideways happily", "green", aspect="16:9")
+        self.assertIn("left and right", wide_prompt)
+        self.assertIn("centered standing position", wide_prompt)
+
+        for p in (tall_prompt, wide_prompt):
+            low = p.lower()
+            for phrase in ("zero scenery", "no zoom", "no pan", "shadowless", "avoid", "without", " no "):
+                self.assertNotIn(phrase, low)
+
+    def test_load_custom_prompts_supports_string_and_object(self) -> None:
+        pf = self.tmp / "prompts.json"
+        pf.write_text(
+            json.dumps(
+                {
+                    "idle": "calm breathing",
+                    "success": {"prompt": "jumps high joyfully", "aspect": "9:16"},
+                    "extra-roll": {"prompt": "rolls wide", "aspect": "16:9"},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        loaded = i2v._load_custom_prompts(pf)
+        self.assertEqual(loaded["idle"], {"prompt": "calm breathing", "aspect": "1:1"})
+        self.assertEqual(loaded["success"], {"prompt": "jumps high joyfully", "aspect": "9:16"})
+        self.assertEqual(loaded["extra-roll"], {"prompt": "rolls wide", "aspect": "16:9"})
+
+        bad_aspect = self.tmp / "bad-aspect.json"
+        bad_aspect.write_text(json.dumps({"idle": {"prompt": "breathes", "aspect": "12:13"}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            i2v._load_custom_prompts(bad_aspect)
+
+        bad_prompt = self.tmp / "bad-prompt.json"
+        bad_prompt.write_text(json.dumps({"idle": {"prompt": "  ", "aspect": "1:1"}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            i2v._load_custom_prompts(bad_prompt)
+
+    def test_aspect_presets_and_classification(self) -> None:
+        self.assertEqual(
+            webm_pet.ASPECT_PRESETS,
+            {"1:1": (432, 432), "9:16": (432, 768), "16:9": (768, 432)},
+        )
+        self.assertEqual(webm_pet.classify_aspect(432, 432), "1:1")
+        self.assertEqual(webm_pet.classify_aspect(432, 768), "9:16")
+        self.assertEqual(webm_pet.classify_aspect(768, 432), "16:9")
+        self.assertIsNone(webm_pet.classify_aspect(384, 416))
+        self.assertIsNone(webm_pet.classify_aspect(640, 480))
+        self.assertTrue(webm_pet.is_square_aspect(432, 432))
+        self.assertFalse(webm_pet.is_square_aspect(384, 416))
+
     def test_build_state_prompt_requires_action_text(self) -> None:
         with self.assertRaises(ValueError):
             i2v.build_state_prompt("idle", "   ", "green")
@@ -506,13 +572,21 @@ class I2VProviderTests(unittest.TestCase):
         bases = work / "bases"
         bases.mkdir(parents=True)
         _make_transparent_sprite(bases / "dragging.png")
-        prompts = {"dragging": "dangles and sways in the air", "failed": "slumps down sadly", "idle": "breathes"}
+        prompts = {
+            "dragging": {"prompt": "dangles and sways in the air", "aspect": "9:16"},
+            "failed": {"prompt": "slumps down sadly", "aspect": "1:1"},
+            "idle": {"prompt": "breathes", "aspect": "1:1"},
+        }
         provider = i2v_providers.get_provider("veo")
         args = mock.Mock(
             force=False,
             skip_convert=False,
             bg="green",
             margin=0.08,
+            aspect=None,
+            size=432,
+            width=None,
+            height=None,
             style_notes="",
             model=None,
             negative_prompt=i2v.DEFAULT_NEGATIVE_PROMPT,
@@ -527,6 +601,8 @@ class I2VProviderTests(unittest.TestCase):
             custom_prompts=prompts,
         )
         self.assertTrue(dragging["loopFrame"])
+        self.assertEqual(dragging["targetAspect"], "9:16")
+        self.assertEqual(dragging["canvasAspect"], "9:16")
         self.assertEqual(dragging["baseFrame"], str(bases / "dragging.png"))
         failed = i2v._run_one_state(
             "failed",
@@ -537,6 +613,9 @@ class I2VProviderTests(unittest.TestCase):
             custom_prompts=prompts,
         )
         self.assertFalse(failed["loopFrame"])
+        self.assertEqual(failed["targetAspect"], "1:1")
+        # Veo 仅支持 9:16/16:9，目标 1:1 自动按 9:16 贴底准备画布
+        self.assertEqual(failed["canvasAspect"], "9:16")
         self.assertEqual(failed["baseFrame"], str(self.img_path))
         self.assertIn("Start in the exact pose", failed["prompt"])
         with self.assertRaises(ValueError):
@@ -552,10 +631,16 @@ class I2VProviderTests(unittest.TestCase):
     def test_sheet_composes_base_frames_with_action_text(self) -> None:
         work = self.tmp / "sheet-work"
         (work / "bases").mkdir(parents=True)
-        _make_transparent_sprite(work / "canonical-base.png")
+        _make_transparent_sprite(work / "base.png")
         _make_transparent_sprite(work / "bases" / "dragging.png")
         (work / "prompts.json").write_text(
-            json.dumps({"idle": "calm breathing", "dragging": "dangles in the air"}, ensure_ascii=False),
+            json.dumps(
+                {
+                    "idle": "calm breathing",
+                    "dragging": {"prompt": "dangles in the air", "aspect": "9:16"},
+                },
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
         i2v.cmd_sheet(mock.Mock(work=str(work), base=None, prompt_file=None, out=None))
@@ -589,11 +674,11 @@ class I2VProviderTests(unittest.TestCase):
             (list(webm_pet.WEBM_CORE_STATES), "all"),
         )
 
-    def test_webm_pet_blue_bg_and_crop_12x13_if_ffmpeg_available(self) -> None:
+    def test_webm_pet_blue_bg_and_bottom_crop_1x1_if_ffmpeg_available(self) -> None:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.skipTest("ffmpeg 未安装")
-        # 先构造一张 9:16 蓝底人物图，再用 ffmpeg 转成 0.5s 测试 mp4，走 webm_pet convert 闭环验证
+        # 构造贴底 9:16 蓝底人物图 -> 0.5s 测试 mp4 -> convert --aspect 1:1 底对齐裁切闭环
         canvas = self.tmp / "blue-9x16.png"
         i2v.prepare_i2v_canvas(self.img_path, canvas, bg="blue", margin=0.08, target_aspect="9:16")
         raw_mp4 = self.tmp / "raw-blue.mp4"
@@ -611,27 +696,147 @@ class I2VProviderTests(unittest.TestCase):
                 chroma="0x00FF00",
                 similarity=0.14,
                 blend=0.04,
-                width=384,
-                height=416,
+                aspect="1:1",
+                size=432,
+                width=None,
+                height=None,
                 fps=24,
                 bitrate="450k",
                 crf=28,
                 duration=None,
-                crop_12x13=True,
                 already_transparent=False,
             )
         )
         probed = webm_pet.probe_webm_file(out_webm)
         self.assertEqual(probed["codec"], "V_VP9")
         self.assertEqual(probed["alpha_mode"], 1)
-        self.assertEqual((probed["width"], probed["height"]), (384, 416))
-        # 背景 alpha 必须是真正的 0；残留 1~3 会被白色描边和命中检测当成剪影
+        self.assertEqual((probed["width"], probed["height"]), (432, 432))
         first_frame = subprocess.run(
             [ffmpeg, "-v", "error", "-c:v", "libvpx-vp9", "-i", str(out_webm), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
             check=True,
             capture_output=True,
         ).stdout
         self.assertEqual(first_frame[3], 0)
+
+    def test_webm_pet_oob_intercept_and_edge_warning_if_ffmpeg_available(self) -> None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg 未安装")
+        # 1. 9:16 顶部越界 -> convert --aspect 1:1 必须报错拦截且提示改用 --aspect 9:16
+        img_9x16 = Image.new("RGB", (360, 640), (0, 255, 0))
+        for y in range(60, 140):
+            for x in range(120, 240):
+                img_9x16.putpixel((x, y), (220, 80, 90))
+        p_9x16 = self.tmp / "oob-9x16.png"
+        img_9x16.save(p_9x16, format="PNG")
+        raw_9x16 = self.tmp / "oob-9x16.mp4"
+        subprocess.run(
+            [ffmpeg, "-y", "-loop", "1", "-t", "0.5", "-i", str(p_9x16), "-r", "24", "-pix_fmt", "yuv420p", str(raw_9x16)],
+            check=True,
+            capture_output=True,
+        )
+        out_1x1 = self.tmp / "oob-1x1.webm"
+        with self.assertRaises(ValueError) as ctx:
+            webm_pet.cmd_convert(
+                mock.Mock(
+                    input=str(raw_9x16),
+                    out=str(out_1x1),
+                    bg="green",
+                    chroma="0x00FF00",
+                    similarity=0.14,
+                    blend=0.04,
+                    aspect="1:1",
+                    size=432,
+                    width=None,
+                    height=None,
+                    fps=24,
+                    bitrate="450k",
+                    crf=28,
+                    duration=None,
+                    already_transparent=False,
+                )
+            )
+        msg = str(ctx.exception)
+        self.assertIn("顶部", msg)
+        self.assertIn("--aspect 9:16", msg)
+        self.assertIn(str(raw_9x16), msg)
+        self.assertFalse(out_1x1.exists())
+
+        # 复用同一份 raw_9x16 改用 --aspect 9:16 成功输出 432x768
+        out_9x16 = self.tmp / "ok-9x16.webm"
+        webm_pet.cmd_convert(
+            mock.Mock(
+                input=str(raw_9x16),
+                out=str(out_9x16),
+                bg="green",
+                chroma="0x00FF00",
+                similarity=0.14,
+                blend=0.04,
+                aspect="9:16",
+                size=432,
+                width=None,
+                height=None,
+                fps=24,
+                bitrate="450k",
+                crf=28,
+                duration=None,
+                already_transparent=False,
+            )
+        )
+        probed_9x16 = webm_pet.probe_webm_file(out_9x16)
+        self.assertEqual((probed_9x16["width"], probed_9x16["height"]), (432, 768))
+
+        # 2. 16:9 左侧越界 -> convert --aspect 1:1 必须报错拦截且提示改用 --aspect 16:9
+        img_16x9 = Image.new("RGB", (640, 360), (0, 255, 0))
+        for y in range(120, 240):
+            for x in range(20, 90):
+                img_16x9.putpixel((x, y), (220, 80, 90))
+        p_16x9 = self.tmp / "oob-16x9.png"
+        img_16x9.save(p_16x9, format="PNG")
+        raw_16x9 = self.tmp / "oob-16x9.mp4"
+        subprocess.run(
+            [ffmpeg, "-y", "-loop", "1", "-t", "0.5", "-i", str(p_16x9), "-r", "24", "-pix_fmt", "yuv420p", str(raw_16x9)],
+            check=True,
+            capture_output=True,
+        )
+        with self.assertRaises(ValueError) as ctx2:
+            webm_pet.cmd_convert(
+                mock.Mock(
+                    input=str(raw_16x9),
+                    out=str(self.tmp / "oob-wide-1x1.webm"),
+                    bg="green",
+                    chroma="0x00FF00",
+                    similarity=0.14,
+                    blend=0.04,
+                    aspect="1:1",
+                    size=432,
+                    width=None,
+                    height=None,
+                    fps=24,
+                    bitrate="450k",
+                    crf=28,
+                    duration=None,
+                    already_transparent=False,
+                )
+            )
+        self.assertIn("左侧", str(ctx2.exception))
+        self.assertIn("--aspect 16:9", str(ctx2.exception))
+
+    def test_make_character_webm_probe_aspect_helpers(self) -> None:
+        import importlib.util
+
+        probe_path = Path(__file__).resolve().parents[2] / "make-character" / "webm_probe.py"
+        spec = importlib.util.spec_from_file_location("mc_webm_probe_test", probe_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.classify_webm_aspect((432, 432)), "1:1")
+        self.assertEqual(mod.classify_webm_aspect((432, 768)), "9:16")
+        self.assertEqual(mod.classify_webm_aspect((768, 432)), "16:9")
+        self.assertIsNone(mod.classify_webm_aspect((384, 416)))
+        self.assertTrue(mod.is_square_aspect((432, 432)))
+        self.assertFalse(mod.is_square_aspect((384, 416)))
+        self.assertFalse(hasattr(mod, "check_aspect_ratio_match"))
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 """i2v.py — tomo-webm 图生视频编排工具（默认先试跑 idle 验货，确认后批量生成剩余 7 态）。
 
 动作提示词读取 <work>/prompts.json；各状态首尾帧锁定自己的基准帧
-（idle/poke/success/waving/failed 共用 canonical-base.png，其余用 <work>/bases/<state>.png）。
+（idle/poke/success/waving/failed 共用 base.png，其余用 <work>/bases/<state>.png）。
 
 用法：
   # 1. 检查本机可用图生视频后端与环境变量
@@ -12,13 +12,13 @@
   <py> <skill>/scripts/i2v.py sheet --work <work>
 
   # 3. 先试跑 1 条 idle 动作（自动垫纯绿幕 + 抠像转码为 states/idle.webm）
-  <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax
+  <py> <skill>/scripts/i2v.py generate --base base.png --work <work> --provider minimax
 
   # 4. 确认 idle 满意后，补齐剩余 7 个核心动作（已成功的自动跳过）
-  <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --all
+  <py> <skill>/scripts/i2v.py generate --base base.png --work <work> --provider minimax --all
 
   # 5. 经用户确认后重抽单个动作
-  <py> <skill>/scripts/i2v.py generate --base canonical-base.png --work <work> --provider minimax --states poke --force
+  <py> <skill>/scripts/i2v.py generate --base base.png --work <work> --provider minimax --states poke --force
 """
 
 from __future__ import annotations
@@ -79,9 +79,9 @@ DEFAULT_NEGATIVE_PROMPT = (
     "deformed limbs, extra hands, extra fingers, extra limbs, grabbing hand"
 )
 
-# idle 与瞬时态共用 canonical-base；其余状态/变体各自使用 bases/<state>.png
+# idle 与瞬时态共用 base；其余状态/变体各自使用 bases/<state>.png
 SHARED_BASE_STATES = frozenset({"idle", "poke", "success", "waving", "failed"})
-# failed 按设计不传末帧（起始帧为 canonical-base，动作停在下沉姿势）
+# failed 按设计不传末帧（起始帧为 base，动作停在下沉姿势）
 FIRST_FRAME_ONLY_STATES = frozenset({"failed"})
 
 
@@ -111,7 +111,12 @@ def build_state_prompt(
     extra_style: str = "",
     *,
     anchored: bool = True,
+    aspect: str = "1:1",
 ) -> str:
+    if aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+        raise ValueError(
+            f"[{state}] 非法画幅 {aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+        )
     cleaned = (action or "").strip()
     if not cleaned:
         raise ValueError(f"[{state}] 缺少动作提示词；请先按 SKILL 步骤 3 设计并写入 prompts.json")
@@ -124,10 +129,27 @@ def build_state_prompt(
         if anchored
         else "Start in the exact pose and framing of the input image."
     )
+    if aspect == "9:16":
+        framing_rule = (
+            f"Keep the character full-body at the exact same size, distance, and bottom standing position as the input image, "
+            f"using the generous {bg_hex} space above for upward movement or jumps before settling back down to the same standing spot, "
+            f"keeping the same proportions, outfit, and art style."
+        )
+    elif aspect == "16:9":
+        framing_rule = (
+            f"Keep the character full-body at the exact same size, distance, and centered standing position as the input image, "
+            f"using the generous {bg_hex} space on the left and right for lateral movement before returning to the same standing spot, "
+            f"keeping the same proportions, outfit, and art style."
+        )
+    else:
+        framing_rule = (
+            f"Keep the character full-body at the same size and distance, centered with clean {bg_hex} margins on every side, "
+            f"keeping the same proportions, outfit, and art style."
+        )
     parts = [
         f"Static locked-off shot on a completely uniform, flat solid {bg_text} digital background.",
         f"Animate only the exact character from the input image in place: {cleaned}",
-        f"Keep the character full-body at the same size and distance, centered with clean {bg_hex} margins on every side, keeping the same proportions, outfit, and art style.",
+        framing_rule,
         f"Keep the camera locked on a fixed tripod with constant framing and angle. {frame_rule}",
         f"Every pixel of the background remains the exact same unlit, flat, motionless {bg_hex} solid color as the input image from the first frame to the last frame.",
     ]
@@ -156,14 +178,19 @@ def prepare_i2v_canvas(
     *,
     bg: str,
     margin: float = 0.08,
-    target_aspect: str = "12:13",
-    base_size: Tuple[int, int] = (720, 780),
+    target_aspect: str = "1:1",
+    base_size: Tuple[int, int] = (720, 720),
 ) -> Tuple[int, int]:
-    """将透明（或已有）静图锚点按安全边距垫到纯绿/蓝幕画布，确保视频第 0 帧即纯正抠像底。
+    """将透明静图锚点按安全边距垫到纯绿/蓝幕画布（内画布 720×720，脚底贴底 0%）。
 
-    若目标画幅为 `9:16`（如 Google Veo），先构建 `720×780`（12:13）主体画幅，再居中贴入
-    `720×1280`（9:16）同色纯幕布，配合 `webm_pet.py convert --crop-12x13` 可无损裁回精确 12:13。
+    - `1:1`：直接输出 `720×720`；
+    - `9:16`：将 `720×720` 内画布贴到 `720×1280` 底部 `(0, 560)`；
+    - `16:9`：将 `720×720` 内画布贴到 `1280×720` 水平居中 `(280, 0)`。
     """
+    if target_aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+        raise ValueError(
+            f"不支持的画布画幅 {target_aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+        )
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bw, bh = base_size
     safe_margin = max(0.0, min(0.35, float(margin)))
@@ -187,16 +214,14 @@ def prepare_i2v_canvas(
     if target_aspect == "9:16":
         ow, oh = 720, 1280
         outer = Image.new("RGB", (ow, oh), bg_color)
-        outer.paste(inner.convert("RGB"), ((ow - bw) // 2, (oh - bh) // 2))
+        outer.paste(inner.convert("RGB"), ((ow - bw) // 2, oh - bh))
         outer.save(out_path, format="PNG")
         return ow, oh
 
     if target_aspect == "16:9":
         ow, oh = 1280, 720
-        fit_scale = min(ow / bw, oh / bh)
-        fw, fh = round(bw * fit_scale), round(bh * fit_scale)
         outer = Image.new("RGB", (ow, oh), bg_color)
-        outer.paste(inner.resize((fw, fh), Image.Resampling.LANCZOS).convert("RGB"), ((ow - fw) // 2, (oh - fh) // 2))
+        outer.paste(inner.convert("RGB"), ((ow - bw) // 2, (oh - bh) // 2))
         outer.save(out_path, format="PNG")
         return ow, oh
 
@@ -287,7 +312,8 @@ def cmd_check(_args: argparse.Namespace) -> None:
     )
 
 
-def _load_custom_prompts(path: Optional[Path]) -> Dict[str, str]:
+def _load_custom_prompts(path: Optional[Path]) -> Dict[str, Dict[str, str]]:
+    """读取 prompts.json：支持纯字符串（默认 aspect='1:1'）或 {'prompt': '...', 'aspect': '...'} 对象。"""
     if path is None:
         return {}
     p = Path(path)
@@ -296,7 +322,40 @@ def _load_custom_prompts(path: Optional[Path]) -> Dict[str, str]:
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"动作提示词文件顶层必须是 JSON 对象：{p}")
-    return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v.strip()}
+    parsed: Dict[str, Dict[str, str]] = {}
+    for k, v in data.items():
+        key = str(k)
+        if isinstance(v, str):
+            if v.strip():
+                parsed[key] = {"prompt": v.strip(), "aspect": webm_pet.DEFAULT_ASPECT}
+        elif isinstance(v, dict):
+            prompt = v.get("prompt")
+            if not isinstance(prompt, str) or not prompt.strip():
+                raise ValueError(f"[{key}] prompts.json 对象格式缺少非空字符串字段 prompt")
+            aspect = v.get("aspect", webm_pet.DEFAULT_ASPECT)
+            if not isinstance(aspect, str) or aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+                raise ValueError(
+                    f"[{key}] 非法 aspect 值 {aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+                )
+            parsed[key] = {"prompt": prompt.strip(), "aspect": aspect}
+        else:
+            raise ValueError(f"[{key}] prompts.json 值必须是字符串或 {{prompt, aspect}} 对象")
+    return parsed
+
+
+def _resolve_canvas_aspect(provider: I2VProvider, target_aspect: str) -> str:
+    """目标画幅不受后端原生支持时（如 Veo 仅支持 9:16/16:9），回退至后端首选宽/竖画布（1:1 → 9:16 贴底）。"""
+    supported = tuple(getattr(provider, "supported_aspects", webm_pet.WEBM_ALLOWED_ASPECTS))
+    if target_aspect in supported:
+        return target_aspect
+    preferred = getattr(provider, "preferred_canvas_aspect", "adaptive")
+    if preferred in supported:
+        return preferred
+    if "9:16" in supported:
+        return "9:16"
+    if supported:
+        return supported[0]
+    raise ValueError(f"[{provider.id}] 未声明可用的 supported_aspects")
 
 
 def _run_one_state(
@@ -306,7 +365,7 @@ def _run_one_state(
     canonical_base: Path,
     work_dir: Path,
     args: argparse.Namespace,
-    custom_prompts: Dict[str, str],
+    custom_prompts: Dict[str, Dict[str, str]],
 ) -> Dict[str, object]:
     raw_mp4 = work_dir / "raw" / f"{state}.mp4"
     out_webm = work_dir / "states" / f"{state}.webm"
@@ -317,14 +376,30 @@ def _run_one_state(
         if not args.skip_convert and out_webm.is_file():
             return {"state": state, "status": "skipped", "webm": str(out_webm)}
 
-    action = custom_prompts.get(state, "")
+    entry = custom_prompts.get(state)
+    action = entry["prompt"] if isinstance(entry, dict) else str(entry or "")
+    declared_aspect = entry.get("aspect", webm_pet.DEFAULT_ASPECT) if isinstance(entry, dict) else webm_pet.DEFAULT_ASPECT
     if not action.strip():
         raise ValueError(
             f"[{state}] 缺少动作提示词；请先按 SKILL 步骤 3 设计并写入 {work_dir / 'prompts.json'}"
         )
+    target_aspect = getattr(args, "aspect", None) or declared_aspect
+    if target_aspect not in webm_pet.WEBM_ALLOWED_ASPECTS:
+        raise ValueError(
+            f"[{state}] 非法目标画幅 {target_aspect!r}；仅允许 {' / '.join(webm_pet.WEBM_ALLOWED_ASPECTS)}"
+        )
+    canvas_aspect = _resolve_canvas_aspect(provider, target_aspect)
+
     base_image = resolve_base_frame(state, canonical_base, work_dir)
     anchored = state_family(state) not in FIRST_FRAME_ONLY_STATES
-    prompt = build_state_prompt(state, action, args.bg, args.style_notes, anchored=anchored)
+    prompt = build_state_prompt(
+        state,
+        action,
+        args.bg,
+        args.style_notes,
+        anchored=anchored,
+        aspect=target_aspect,
+    )
     max_prompt_chars = getattr(provider, "max_prompt_chars", 1500)
     if len(prompt) > max_prompt_chars:
         raise ValueError(
@@ -338,7 +413,6 @@ def _run_one_state(
             args.negative_prompt,
             getattr(provider, "max_negative_prompt_chars", 500),
         )
-    canvas_aspect = provider.preferred_canvas_aspect
     canvas_path = work_dir / "raw" / "canvas" / f"{state}-{canvas_aspect.replace(':', 'x')}-{args.bg}.png"
     if args.dry_run:
         return {
@@ -346,6 +420,8 @@ def _run_one_state(
             "status": "dry_run",
             "provider": provider.id,
             "model": args.model or provider.default_model,
+            "targetAspect": target_aspect,
+            "canvasAspect": canvas_aspect,
             "baseFrame": str(base_image),
             "loopFrame": anchored,
             "canvas": str(canvas_path),
@@ -372,6 +448,7 @@ def _run_one_state(
             negative_prompt=negative_prompt,
             duration=args.duration,
             resolution=args.resolution,
+            aspect_ratio=canvas_aspect,
             model=args.model,
             base_url=args.base_url,
         )
@@ -388,7 +465,14 @@ def _run_one_state(
         task_id = "cached-raw"
 
     if args.skip_convert:
-        return {"state": state, "status": "generated", "taskId": task_id, "raw": str(raw_mp4)}
+        return {
+            "state": state,
+            "status": "generated",
+            "targetAspect": target_aspect,
+            "canvasAspect": canvas_aspect,
+            "taskId": task_id,
+            "raw": str(raw_mp4),
+        }
 
     webm_pet.cmd_convert(
         SimpleNamespace(
@@ -398,19 +482,22 @@ def _run_one_state(
             chroma="0x00FF00" if args.bg == "green" else "0x0000FF",
             similarity=args.similarity,
             blend=args.blend,
-            width=args.width,
-            height=args.height,
+            aspect=target_aspect,
+            size=getattr(args, "size", webm_pet.DEFAULT_SHORT_SIDE),
+            width=getattr(args, "width", None),
+            height=getattr(args, "height", None),
             fps=args.fps,
             bitrate=args.bitrate,
             crf=args.crf,
             duration=args.trim_duration,
-            crop_12x13=True,
             already_transparent=False,
         )
     )
     return {
         "state": state,
         "status": "generated" if generated_now else "reconverted",
+        "targetAspect": target_aspect,
+        "canvasAspect": canvas_aspect,
         "taskId": task_id,
         "raw": str(raw_mp4),
         "webm": str(out_webm),
@@ -441,8 +528,9 @@ def cmd_generate(args: argparse.Namespace) -> None:
                 SimpleNamespace(
                     input=str(base_path),
                     out=str(cover_path),
-                    width=args.width,
-                    height=args.height,
+                    size=args.size,
+                    width=None,
+                    height=None,
                     margin=args.margin,
                 )
             )
@@ -540,9 +628,9 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> Li
 
 
 def cmd_sheet(args: argparse.Namespace) -> None:
-    """把所有基准帧（canonical-base + bases/*.png）拼成带状态与动作设计的总览对照图。"""
+    """把所有基准帧（base + bases/*.png）拼成带状态与动作设计的总览对照图。"""
     work_dir = Path(args.work)
-    base_path = Path(args.base) if args.base else work_dir / "canonical-base.png"
+    base_path = Path(args.base) if args.base else work_dir / "base.png"
     if not base_path.is_file():
         raise FileNotFoundError(f"找不到基准静图：{base_path}")
     if args.prompt_file:
@@ -554,7 +642,7 @@ def cmd_sheet(args: argparse.Namespace) -> None:
         default_prompt = work_dir / "prompts.json"
         prompts = _load_custom_prompts(default_prompt) if default_prompt.is_file() else {}
 
-    entries: List[Tuple[str, str, Path]] = [("idle", "canonical-base.png", base_path)]
+    entries: List[Tuple[str, str, Path]] = [("idle", "base.png", base_path)]
     bases_dir = work_dir / "bases"
     if bases_dir.is_dir():
         for p in sorted(bases_dir.glob("*.png")):
@@ -571,24 +659,26 @@ def cmd_sheet(args: argparse.Namespace) -> None:
 
     tiles = []
     for state, name, path in entries:
-        action = prompts.get(state, "").strip()
+        entry = prompts.get(state)
+        action = entry["prompt"].strip() if isinstance(entry, dict) else ""
+        aspect = entry.get("aspect", webm_pet.DEFAULT_ASPECT) if isinstance(entry, dict) else webm_pet.DEFAULT_ASPECT
         lines = _wrap_text(probe, action, body_font, col_w - 2 * pad) if action else ["（未写入动作设计）"]
         if len(lines) > max_body_lines:
             lines = lines[:max_body_lines]
             lines[-1] = lines[-1].rstrip() + "…"
         tile_h = pad + img_h + 26 + len(lines) * line_h + pad
-        tiles.append((state, name, path, lines, tile_h))
+        tiles.append((state, name, path, aspect, lines, tile_h))
 
     rows = [tiles[i : i + columns] for i in range(0, len(tiles), columns)]
     sheet_w = columns * col_w
-    sheet_h = sum(max(t[4] for t in row) for row in rows)
+    sheet_h = sum(max(t[5] for t in row) for row in rows)
     sheet = Image.new("RGB", (sheet_w, sheet_h), (255, 255, 255))
     draw = ImageDraw.Draw(sheet)
 
     y = 0
     for row in rows:
-        row_h = max(t[4] for t in row)
-        for idx, (state, name, path, lines, _tile_h) in enumerate(row):
+        row_h = max(t[5] for t in row)
+        for idx, (state, name, path, aspect, lines, _tile_h) in enumerate(row):
             x = idx * col_w
             draw.rectangle((x + pad, y + pad, x + col_w - pad, y + pad + img_h), fill=(242, 242, 242), outline=(200, 200, 200))
             with Image.open(path) as src:
@@ -597,7 +687,7 @@ def cmd_sheet(args: argparse.Namespace) -> None:
                 ox = x + (col_w - rgba.width) // 2
                 oy = y + pad + (img_h - 2 * pad - rgba.height) // 2
                 sheet.paste(rgba, (ox, oy), rgba)
-            label = state if state == Path(name).stem else f"{state}  ({name})"
+            label = f"{state} [{aspect}]" if state == Path(name).stem else f"{state} [{aspect}]  ({name})"
             draw.text((x + pad, y + pad + img_h + 6), label, fill=(20, 20, 20), font=label_font)
             ty = y + pad + img_h + 26
             for line in lines:
@@ -630,8 +720,8 @@ def main() -> None:
     sub.add_parser("check", help="检测已配置的图生视频后端与代理状态")
 
     p_sheet = sub.add_parser("sheet", help="把各状态基准帧拼成带动作设计的总览对照图")
-    p_sheet.add_argument("--work", required=True, help="工作目录（默认读取 <work>/canonical-base.png 与 <work>/bases/*.png）")
-    p_sheet.add_argument("--base", default=None, help="canonical-base.png 路径（默认 <work>/canonical-base.png）")
+    p_sheet.add_argument("--work", required=True, help="工作目录（默认读取 <work>/base.png 与 <work>/bases/*.png）")
+    p_sheet.add_argument("--base", default=None, help="base.png 路径（默认 <work>/base.png）")
     p_sheet.add_argument("--prompt-file", default=None, help="动作提示词 JSON（默认 <work>/prompts.json）")
     p_sheet.add_argument("--out", default=None, help="总览图输出路径（默认 <work>/bases/contact-sheet.png）")
 
@@ -658,8 +748,10 @@ def main() -> None:
     p_gen.add_argument("--concurrency", type=int, default=3, help="批量生成并发数")
     p_gen.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
     p_gen.add_argument("--timeout", type=float, default=DEFAULT_POLL_TIMEOUT)
-    p_gen.add_argument("--width", type=int, default=384)
-    p_gen.add_argument("--height", type=int, default=416)
+    p_gen.add_argument("--aspect", choices=webm_pet.WEBM_ALLOWED_ASPECTS, default=None, help="临时覆盖目标动作画幅（默认读取 prompts.json 声明或 1:1）")
+    p_gen.add_argument("--size", type=int, default=webm_pet.DEFAULT_SHORT_SIDE, help="目标短边像素（默认 432，可选 360 / 540）")
+    p_gen.add_argument("--width", type=int, default=None, help="显式覆盖视频输出宽度（需与 --height 同传）")
+    p_gen.add_argument("--height", type=int, default=None, help="显式覆盖视频输出高度（需与 --width 同传）")
     p_gen.add_argument("--fps", type=int, default=24)
     p_gen.add_argument("--bitrate", default="450k")
     p_gen.add_argument("--crf", type=int, default=28)

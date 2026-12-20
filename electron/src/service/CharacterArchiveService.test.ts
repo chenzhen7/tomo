@@ -918,43 +918,50 @@ describe("v5 WebM 角色包导入与导出", () => {
     return png
   }
 
-  function loadTestWebm(): Uint8Array {
+  function loadTestWebm(name = "test-alpha.webm"): Uint8Array {
     return new Uint8Array(
-      fs.readFileSync(path.resolve(__dirname, "../../../src/shared/__fixtures__/test-alpha.webm")),
+      fs.readFileSync(path.resolve(__dirname, `../../../src/shared/__fixtures__/${name}`)),
     )
   }
 
-  it("纯 tomo-webm 身体包导入为静默宠物，且校验宽高比与 AlphaMode=1", () => {
+  it("纯 tomo-webm 身体包支持混合 1:1 / 9:16 / 16:9，拒绝非 1:1 封面", () => {
     const s = setup()
-    const webm = loadTestWebm()
+    const webmSquare = loadTestWebm("test-alpha.webm")
+    const webmTall = loadTestWebm("test-alpha-9x16.webm")
+    const webmWide = loadTestWebm("test-alpha-16x9.webm")
     const petJson = enc(
       JSON.stringify({
         format: "tomo-webm",
         version: 1,
         name: "提弗洛斯",
         cover: "cover.png",
-        states: { idle: "states/idle.webm" },
-        extras: ["states/extra-tea.webm"],
+        states: {
+          idle: "states/idle.webm",
+          success: "states/success.webm",
+        },
+        extras: ["states/extra-wide.webm"],
       }),
     )
     const zip = zipSync({
       "pet.json": petJson,
-      "cover.png": makePng(384, 416),
-      "states/idle.webm": webm,
-      "states/extra-tea.webm": webm,
+      "cover.png": makePng(432, 432),
+      "states/idle.webm": webmSquare,
+      "states/success.webm": webmTall,
+      "states/extra-wide.webm": webmWide,
     })
     const id = s.archive.importCharacterFromBuffer(zip)
     expect(s.characters.get(id)?.name).toBe("提弗洛斯")
     expect(s.body.kind(id)).toBe("webm")
 
-    // 宽高比不一致时拒绝导入
-    const badRatioZip = zipSync({
+    // 非 1:1 封面时拒绝导入
+    const badCoverZip = zipSync({
       "pet.json": petJson,
-      "cover.png": makePng(400, 400),
-      "states/idle.webm": webm,
-      "states/extra-tea.webm": webm,
+      "cover.png": makePng(384, 416),
+      "states/idle.webm": webmSquare,
+      "states/success.webm": webmTall,
+      "states/extra-wide.webm": webmWide,
     })
-    expect(() => s.archive.importCharacterFromBuffer(badRatioZip)).toThrow(/宽高比不一致/)
+    expect(() => s.archive.importCharacterFromBuffer(badCoverZip)).toThrow(/1:1/)
   })
 
   it("v5 导出要求 7+1 核心态齐全，补齐后可导出 v5 并 round-trip 导入", () => {
@@ -973,7 +980,7 @@ describe("v5 WebM 角色包导入与导出", () => {
         }),
       ),
       coverPath: "cover.png",
-      cover: makePng(192, 208),
+      cover: makePng(144, 144),
       videos: new Map([["states/idle.webm", webm]]),
     })
     for (const ev of [
@@ -1018,7 +1025,7 @@ describe("v5 WebM 角色包导入与导出", () => {
         }),
       ),
       coverPath: "cover.png",
-      cover: makePng(192, 208),
+      cover: makePng(144, 144),
       videos: new Map(Object.values(fullStates).map((rel) => [rel, webm])),
     })
     s.archive.exportCharacter(id, outZip)

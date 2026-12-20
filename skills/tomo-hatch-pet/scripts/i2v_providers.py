@@ -259,7 +259,8 @@ class I2VProvider(ABC):
     default_model: str = ""
     default_duration: int = 5
     default_resolution: str = "720P"
-    preferred_canvas_aspect: str = "12:13"  # 若后端只支持特定画幅（如 9:16），覆盖此值
+    preferred_canvas_aspect: str = "adaptive"  # adaptive 或固定画幅（如 Veo 仅支持 9:16/16:9）
+    supported_aspects: Tuple[str, ...] = ("1:1", "9:16", "16:9")
     supports_negative_prompt: bool = False
     max_prompt_chars: int = 1500
     max_negative_prompt_chars: int = 500
@@ -304,6 +305,8 @@ class I2VProvider(ABC):
             "defaultModel": self.default_model,
             "defaultDuration": self.default_duration,
             "defaultResolution": self.default_resolution,
+            "preferredCanvasAspect": self.preferred_canvas_aspect,
+            "supportedAspects": list(self.supported_aspects),
             "supportsNegativePrompt": self.supports_negative_prompt_for(self.default_model),
             "keyHint": self.key_hint,
             "notes": self.notes,
@@ -468,7 +471,8 @@ class MiniMaxI2VProvider(I2VProvider):
     default_model = "MiniMax-H3"
     default_duration = 6
     default_resolution = "768P"
-    preferred_canvas_aspect = "12:13"
+    preferred_canvas_aspect = "adaptive"
+    supported_aspects = ("1:1", "9:16", "16:9")
     key_hint = "https://platform.minimaxi.com（账户管理 → 接口密钥；海外密钥设 MINIMAX_BASE_URL=https://api.minimax.io）"
     notes = "默认使用当前旗舰 MiniMax-H3（v2 接口，768P/2K、4–15 秒，支持首尾帧闭环）；可用 --model 切到 MiniMax-Hailuo-2.3 等旧模型（走 v1 接口）。"
 
@@ -598,7 +602,8 @@ class WanI2VProvider(I2VProvider):
     default_model = "wan3.0-video"
     default_duration = 5
     default_resolution = "720P"
-    preferred_canvas_aspect = "12:13"
+    preferred_canvas_aspect = "adaptive"
+    supported_aspects = ("1:1", "9:16", "16:9")
     key_hint = "https://bailian.console.aliyun.com（API-KEY 管理）"
     notes = "默认使用当前旗舰 wan3.0-video（新协议 media：480P/720P/1080P、2–30 秒、支持首尾帧）；可用 --model 切到 wan2.7-i2v-2026-04-25、wan2.6-i2v、wan2.6-i2v-flash 等；业务空间专属域名用 DASHSCOPE_BASE_URL 指定。"
 
@@ -703,7 +708,8 @@ class KlingI2VProvider(I2VProvider):
     default_model = "kling-4.0"
     default_duration = 5
     default_resolution = "1080p"
-    preferred_canvas_aspect = "12:13"
+    preferred_canvas_aspect = "adaptive"
+    supported_aspects = ("1:1", "9:16", "16:9")
     key_hint = "https://app.klingai.com/cn/dev（开发者控制台 → API 密钥，填 KLING_ACCESS_KEY 与 KLING_SECRET_KEY；若用单 Token 网关也可设 KLING_API_KEY）"
     notes = "默认使用当前旗舰 kling-4.0（新协议，720p/1080p/4k、3–30 秒、支持首尾帧）；可用 --model 切到 kling-4.0-flash（仅首帧、720p）、kling-2.6 或旧版 kling-v2-6；新协议 --resolution 取 480p/720p/1080p/4k，旧协议为 std/pro。"
 
@@ -881,8 +887,9 @@ class VeoI2VProvider(I2VProvider):
     default_duration = 4
     default_resolution = "720p"
     preferred_canvas_aspect = "9:16"
+    supported_aspects = ("9:16", "16:9")
     key_hint = "https://aistudio.google.com/apikey（需开启付费计费，代理环境自动随系统代理转发）"
-    notes = "画幅仅支持 9:16 / 16:9（脚本会自动把 12:13 底图居中铺在 9:16 纯色幕布内再裁回 12:13），duration 支持 4 / 6 / 8 秒。"
+    notes = "画幅仅支持 9:16 / 16:9（目标为 1:1 时脚本会把 1:1 底图贴底放在 9:16 纯色幕布内，转码时做越界检测与底对齐裁切），duration 支持 4 / 6 / 8 秒。"
 
     def _headers(self) -> Dict[str, str]:
         return {"x-goog-api-key": os.environ["GEMINI_API_KEY"].strip()}

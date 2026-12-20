@@ -151,6 +151,8 @@ export class CharacterBodyService {
         clips.push({
           url: this.resUrlWithFingerprint(characterId, rel),
           durationMs: probe.durationMs,
+          width: probe.width,
+          height: probe.height,
         })
       }
       if (clips.length > 0) states[state] = clips
@@ -165,6 +167,8 @@ export class CharacterBodyService {
       extras.push({
         url: this.resUrlWithFingerprint(characterId, rel),
         durationMs: probe.durationMs,
+        width: probe.width,
+        height: probe.height,
       })
     }
 

@@ -134,7 +134,10 @@ function ListCover({
       aria-label={label}
       title={label}
       onClick={onOpen}
-      className="aspect-[12/13] h-32 shrink-0 cursor-pointer overflow-hidden rounded-xl"
+      className={cn(
+        "h-32 shrink-0 cursor-pointer overflow-hidden rounded-xl",
+        isWebm ? "aspect-square" : "aspect-[12/13]",
+      )}
     >
       {isWebm ? (
         c.idleVideoUrl ? (

@@ -4,7 +4,7 @@
 
 ## 一、基准图提示词
 
-### 1. 通用基准图 `canonical-base.png`（写入 `<work>/base-prompt.md`）
+### 1. 通用基准图 `base.png`（写入 `<work>/base-prompt.md`）
 
 生成或编辑基准图时使用同一份提示词（有参考图时附上参考图）：
 
@@ -29,7 +29,7 @@ Place a single centered pose on a fully transparent background (true PNG alpha, 
 Edit the exact character from the input image into a new full-body desktop-pet pose while preserving the same character, face, hairstyle, outfit, colors, proportions, art style, scale, canvas framing, and centered position.
 
 New pose: <按下方对应状态的姿势模板改写>.
-Character appearance: <与 canonical-base 一致的外貌摘要>.
+Character appearance: <与 base 一致的外貌摘要>.
 Composition: single centered full-body character, all limbs, hair tips, accessories, and feet fully visible with generous empty margins, same scale and placement as the input image, crisp clean lineart with clean cel shading and sharp edges.
 Background: true transparent RGBA PNG background with zero scenery, zero floor, zero ground shadow, zero gradients, zero borders, zero text, zero particles, and zero additional objects.
 ```
@@ -46,14 +46,23 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 
 ### 3. 基准帧归属与收尾
 
-- `idle`、`poke`、`success`、`waving`、`failed` 及其变体共用 `canonical-base.png`；
+- `idle`、`poke`、`success`、`waving`、`failed` 及其变体共用 `base.png`；
 - 其余状态（`running`、`waiting`、`dragging`、`review`、`extra-*`）及其每个 `-N` 变体各自使用 `<work>/bases/<state>.png`。
 
-以 `canonical-base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行 `<py> <skill>/scripts/i2v.py sheet --work <work>` 输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字），把单张基准图和总览图展示给用户确认。
+以 `base.png` 为源用图像编辑工具逐张生成透明底基准帧 `bases/<state>.png`（保持同一角色、画风、大小与位置，只改姿势和道具），再运行 `<py> <skill>/scripts/i2v.py sheet --work <work>` 输出 `<work>/bases/contact-sheet.png`（各状态基准帧 + 状态名 + 动作设计文字），把单张基准图和总览图展示给用户确认。
 
 ## 二、动作提示词
 
-基准帧确认后，把每个状态的动作描述写入 `<work>/prompts.json`（键为状态名，值为动作描述），供图生视频生成使用。正向提示词只写肯定句；额外抓取的手、手指、额外肢体等由默认负向词约束。
+基准帧确认后，把每个状态的动作描述与画幅写入 `<work>/prompts.json`。支持两种写法：
+- 纯字符串简写（默认 `aspect: "1:1"`）：`"idle": "Calm resting idle loop: ..."`
+- 对象写法（指定 `9:16` / `16:9`）：`"success": {"prompt": "Triumphant success celebration: ...", "aspect": "9:16"}`
+
+**画幅选型默认建议**：
+- `idle` / `running` / `waiting` / `failed` / `review`：默认 **`1:1`**；
+- 含跳跃/悬空的 `success` / `poke` / `dragging`：建议 **`9:16`**；
+- 横向大动作（打滚、展翅、大道具）`extra-*`：按需选 **`16:9`** 或 **`9:16`**。
+
+正向提示词只写肯定句；额外抓取的手、手指、额外肢体等由默认负向词约束。
 
 - `idle`：`Calm resting idle loop: stays in place with gentle breathing, slow natural blinks, tiny head bob and subtle <hair/clothing> sway, relaxed neutral expression, returning smoothly to the exact starting pose.`
 - `running`：`Working loop: actively handles a task with focused energy, holding and operating a small <work prop> in front of the body, hands moving quickly in <typing/tapping/tool> motions, brows knitted in concentration, eyes scanning, purposeful shoulder and head bobbing, finishing with a quick satisfied nod before returning to the starting pose.`

@@ -450,14 +450,41 @@ export function probeImageDimensions(
   throw new Error(`${label} 不是有效的 PNG 或 WebP 图片`)
 }
 
-/** 校验两者的宽高比差异是否在允许误差（默认 1%）以内 */
-export function checkAspectRatioMatch(
-  a: { width: number; height: number },
-  b: { width: number; height: number },
+export interface ImageDimensions {
+  width: number
+  height: number
+}
+
+export const WEBM_ALLOWED_ASPECTS = ["1:1", "9:16", "16:9"] as const
+export type WebmAspectRatio = (typeof WEBM_ALLOWED_ASPECTS)[number]
+
+const WEBM_ASPECT_TARGETS: readonly { label: WebmAspectRatio; ratio: number }[] = [
+  { label: "1:1", ratio: 1 },
+  { label: "9:16", ratio: 9 / 16 },
+  { label: "16:9", ratio: 16 / 9 },
+]
+
+function matchesRatio(dim: ImageDimensions, targetRatio: number, tolerance: number): boolean {
+  if (dim.width <= 0 || dim.height <= 0) return false
+  const ratio = dim.width / dim.height
+  return Math.abs(ratio - targetRatio) / Math.max(ratio, targetRatio) <= tolerance
+}
+
+/** 校验尺寸是否为 1:1 比例（默认误差 <= 1%） */
+export function isSquareAspect(
+  dim: ImageDimensions,
   tolerance = WEBM_ASPECT_TOLERANCE,
 ): boolean {
-  const ratioA = a.width / a.height
-  const ratioB = b.width / b.height
-  const diff = Math.abs(ratioA - ratioB) / Math.max(ratioA, ratioB)
-  return diff <= tolerance
+  return matchesRatio(dim, 1, tolerance)
+}
+
+/** 判定视频尺寸是否命中 {1:1, 9:16, 16:9} 三档之一（默认误差 <= 1%），未命中返回 null */
+export function classifyWebmAspect(
+  dim: ImageDimensions,
+  tolerance = WEBM_ASPECT_TOLERANCE,
+): WebmAspectRatio | null {
+  for (const target of WEBM_ASPECT_TARGETS) {
+    if (matchesRatio(dim, target.ratio, tolerance)) return target.label
+  }
+  return null
 }
