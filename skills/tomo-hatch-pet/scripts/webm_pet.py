@@ -26,6 +26,8 @@ WEBM_CORE_STATES = ("idle", "running", "poke", "success", "waving", "waiting", "
 WEBM_ALL_STATES = WEBM_CORE_STATES + ("review",)
 
 WEBM_ASPECT_TOLERANCE = 0.01
+# 仅用于输入原视频画幅识别：如 480×864 对齐 16/32 倍数时相对 9:16 误差约 1.23%
+SOURCE_ASPECT_TOLERANCE = 0.03
 WEBM_ALLOWED_ASPECTS = ("1:1", "3:4", "4:3")
 ASPECT_RATIOS: dict[str, float] = {
     "1:1": 1.0,
@@ -67,7 +69,7 @@ def classify_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) ->
     return None
 
 
-def _classify_source_aspect(w: int, h: int, tolerance: float = WEBM_ASPECT_TOLERANCE) -> Optional[str]:
+def _classify_source_aspect(w: int, h: int, tolerance: float = SOURCE_ASPECT_TOLERANCE) -> Optional[str]:
     """识别输入原视频画幅：除规范档位外，亦识别 Veo 等后端原生输出的 9:16 / 16:9。"""
     hit = classify_aspect(w, h, tolerance)
     if hit is not None:
