@@ -355,22 +355,29 @@ def _parse_seek_info(buf: bytes, start: int, end: int):
     return None
 
 
-def _parse_bg_chroma(bg: Optional[str], chroma: str) -> Tuple[str, str]:
-    """根据 --bg 或 --chroma 推导 ffmpeg chromakey 颜色与 despill 通道。"""
+def _parse_bg_chroma(bg: Optional[str], chroma: str) -> Tuple[str, Optional[str]]:
+    """根据 --bg 或 --chroma 推导 ffmpeg chromakey 颜色与 despill 通道（仅绿/蓝主导色启用）。"""
     if bg == "blue":
-        color = "0x0000FF"
-    elif bg == "green":
-        color = "0x00FF00"
-    else:
-        color = chroma
-    low = color.lower().replace("#", "0x")
-    despill = (
-        "blue"
-        if low in ("0x0000ff", "blue")
-        or (low.startswith("0x") and len(low) == 8 and int(low[6:8], 16) > int(low[4:6], 16))
-        else "green"
-    )
-    return color, despill
+        return "0x0000FF", "blue"
+    if bg == "green":
+        return "0x00FF00", "green"
+
+    color = chroma
+    low = color.strip().lower().replace("#", "0x")
+    if low == "green":
+        return color, "green"
+    if low == "blue":
+        return color, "blue"
+    if low.startswith("0x") and len(low) == 8:
+        try:
+            r, g, b = int(low[2:4], 16), int(low[4:6], 16), int(low[6:8], 16)
+        except ValueError:
+            return color, None
+        if g > r and g > b:
+            return color, "green"
+        if b > r and b > g:
+            return color, "blue"
+    return color, None
 
 
 def _probe_video_dimensions(src: Path) -> Tuple[int, int]:
@@ -433,6 +440,15 @@ def _resolve_convert_target(args: argparse.Namespace) -> Tuple[int, int, Optiona
     return tw, th, aspect, size
 
 
+def _despill_filter(despill_type: Optional[str]) -> Optional[str]:
+    if despill_type is None:
+        return None
+    # FFmpeg despill 默认 green=-1、blue=0；蓝幕不显式覆盖会保留蓝边并误扣绿色通道
+    if despill_type == "blue":
+        return "despill=type=blue:mix=0.5:expand=0:green=0:blue=-1"
+    return f"despill=type={despill_type}:mix=0.5:expand=0"
+
+
 def _inspect_foreground_alpha(
     ffmpeg: str,
     src: Path,
@@ -454,7 +470,9 @@ def _inspect_foreground_alpha(
     filters = []
     if not already_transparent:
         filters.append(f"chromakey={chroma_color}:{similarity}:{blend}")
-        filters.append(f"despill=type={despill_type}:mix=0.5:expand=0")
+        despill = _despill_filter(despill_type)
+        if despill:
+            filters.append(despill)
     filters.extend([
         "format=yuva420p",
         "lutyuv=a='if(lt(val,8),0,val)'",
@@ -661,7 +679,14 @@ def cmd_convert(args: argparse.Namespace) -> None:
     filters = []
     if not args.already_transparent:
         filters.append(f"chromakey={chroma_color}:{args.similarity}:{args.blend}")
-        filters.append(f"despill=type={despill_type}:mix=0.5:expand=0")
+        despill = _despill_filter(despill_type)
+        if despill:
+            filters.append(despill)
+        else:
+            print(
+                f"[webm_pet] 警告：幕色 {chroma_color} 不是绿/蓝主导色，FFmpeg despill 不支持，已跳过溢色消除",
+                file=sys.stderr,
+            )
     filters.append("format=yuva420p")
     if crop_filter:
         filters.append(crop_filter)
