@@ -37,9 +37,9 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 `New pose` 按状态取用并改写：
 
 - `running`：standing facing forward with a focused, attentive expression, holding and operating a small `<工作道具>` in front of the body, hands posed for `<打字/点击/使用工具>`, shoulders slightly engaged, body and feet grounded in place.
-- `waiting`：standing upright in place with an expectant, hopeful expression, bright eyes looking forward, hands in a small expectant pose in front of the body, feet planted, full body at the same scale and framing as the input image.
+- `waiting`：in-place waiting pose that conveys the character is pausing for the user's reply or decision, with <character-fitting waiting pose, expression, and optional subtle gesture>, full body grounded at the same scale and framing as the input image.
 - `dragging`：lifted and carried through the air by an invisible force, suspended in mid-air with both feet clearly off the ground, excited expression with wide sparkling eyes and a big happy laugh, `<耳朵/附属物>` perked forward, existing limbs spread wide like airplane wings, `<尾巴>` streaming backward like a flag; only the character's existing limbs, no other characters or hands.
-- `review`：standing in place with head tilted to one side, thoughtful narrowed eyes, one hand raised to the chin, a small approving smile.
+- `review`：in-place reviewing pose that conveys the character is inspecting or evaluating a result, with <character-fitting inspecting pose, expression, and optional small prop/gesture>, full body at the same scale and framing as the input image.
 - `extra-*`：<与所选额外互动对应的姿势描述与道具，保持全身入镜、同一比例与位置>.
 
 每个 `-N` 变体各自生成独立基准帧，姿势与动作可与原状态区分。
@@ -69,8 +69,8 @@ Background: true transparent RGBA PNG background with zero scenery, zero floor, 
 - `poke`：`Playful poke reaction: reacts to a light poke with a small startled bounce, eyes widening, then breaks into a bright happy smile or laugh, <ears/accessories> perking up, and settles back into the starting pose.`
 - `success`：`Triumphant success celebration: bright beaming smile and sparkling eyes, lifts both hands in a joyful cheer and does a quick happy hop, <ears/accessories> bouncing with delight, a cheerful little laugh, then settles softly back into the starting pose.`
 - `waving`：`Friendly greeting: bright warm smile, raises one hand beside the head and waves it side to side two or three times with a cheerful little bounce, then returns to the starting pose.`
-- `waiting`：`Expectant waiting loop: stays upright in place with bright hopeful eyes, <in-place motions such as head tilt, gentle breathing, blink, small weight shift>, clearly waiting for the user's reply, returning smoothly to the exact starting pose.`
+- `waiting`：`Waiting loop: stays in place clearly waiting for the user's reply or decision, with <character-fitting idle waiting motions and expression>, returning smoothly to the exact starting pose.`
 - `failed`：`Deflated failure: in place, shoulders slump, head drops forward, arms hang limp and the torso hunches lower, with sad downcast eyes, a small defeated head shake and a slow heavy sigh, settling into the slumped final pose.`
 - `dragging`：`Mid-air dangling loop: hovers and sways gently in place as if held up by an invisible string, excited expression with wide sparkling eyes and a happy laugh, <ears/appendages> perked forward, existing limbs spread wide, <tail> swaying softly, bouncing up and down slightly and returning smoothly to the exact starting pose using only the character's existing limbs.`
-- `review`：`Focused review loop: stays in place at the same full-body distance and scale, tilts head to one side and studies the result with narrowed thoughtful eyes, one hand raised to the chin, slow blink and a small approving nod, returning smoothly to the exact starting pose.`
+- `review`：`Review loop: stays in place at the same full-body distance and scale, inspecting or evaluating a result with <character-fitting reviewing motions and expression>, returning smoothly to the exact starting pose.`
 - `extra-*`：`<Custom interaction> loop: brief in-place <action> with clear anticipation and recovery, returning smoothly to the exact starting pose.`
