@@ -33,13 +33,19 @@ tomo 看着你的 AI Coding Agent 干活，把它的工作变成看得见、听�
 - **角色包**：角色以 `.zip` 导入导出（v5 标准为 [`tomo-webm`](docs/contracts/WebM宠物包格式.md) 透明 WebM 宠物包，兼容存量 [PetDex](docs/contracts/PetDex宠物包格式.md) 包），与具体 Agent 无关。详见[角色包格式](docs/contracts/角色库包格式.md)。
 - **本地优先**：SQLite 存储，无需账号，无遥测。
 
-## 截图
+## 软件演示
 
-| 管理界面 | 聊天 | 桌面宠物 |
+<p align="center">
+  <img src="docs/images/demo.gif" width="460" alt="WebM 桌宠状态与气泡演示">
+</p>
+
+| 角色管理 | 角色详情（WebM 动作预览） | 聊天 |
 | --- | --- | --- |
-| ![管理界面](docs/images/management.png) | ![聊天](docs/images/chat.png) | ![桌面宠物](docs/images/pet.png) |
+| ![角色管理](docs/images/characters.png) | ![角色详情](docs/images/management.png) | ![聊天](docs/images/chat.png) |
 
-![演示](docs/images/demo.gif)
+| 桌面宠物与悬浮操作栏 | 快捷输入框 |
+| --- | --- |
+| ![桌面宠物](docs/images/pet.png) | ![快捷输入框](docs/images/quick-chat.png) |
 
 ## 下载
 

@@ -33,13 +33,19 @@ It plugs into agents through their native hook systems and receives events over 
 - **Character packages.** Import and export characters as `.zip` files (v5 uses the [`tomo-webm`](docs/contracts/WebM宠物包格式.md) transparent WebM format and remains compatible with legacy [PetDex](docs/contracts/PetDex宠物包格式.md) packages), independent of any specific agent. See the [character package format](docs/contracts/角色库包格式.md).
 - **Local-first.** SQLite storage, no account, no telemetry.
 
-## Screenshots
+## Demo
 
-| Management | Chat | Desktop pet |
+<p align="center">
+  <img src="docs/images/demo.gif" width="460" alt="WebM desktop pet states and speech bubble demo">
+</p>
+
+| Characters | Character detail (WebM preview) | Chat |
 | --- | --- | --- |
-| ![Management](docs/images/management.png) | ![Chat](docs/images/chat.png) | ![Desktop pet](docs/images/pet.png) |
+| ![Characters](docs/images/characters.png) | ![Character detail](docs/images/management.png) | ![Chat](docs/images/chat.png) |
 
-![Demo](docs/images/demo.gif)
+| Desktop pet & toolbar | Quick chat |
+| --- | --- |
+| ![Desktop pet](docs/images/pet.png) | ![Quick chat](docs/images/quick-chat.png) |
 
 ## Download
 
