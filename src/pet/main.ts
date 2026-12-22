@@ -506,9 +506,9 @@ function drawAlignedWebmVideo(
 
 function applyWebmState(target: PetActionTarget, variant: number, forceRestart: boolean) {
   if (!webmBody) return
-  let clipUrl: string | null = null
-  let clips: { url: string; durationMs: number }[] = []
-  let transient = false
+  let clipUrl: string
+  let clips: { url: string; durationMs: number }[]
+  let transient: boolean
 
   if (isExtraActionKey(target)) {
     const idx = Number(target.slice(6))
