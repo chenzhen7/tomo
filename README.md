@@ -43,9 +43,21 @@ tomo 看着你的 AI Coding Agent 干活，把它的工作变成看得见、听�
 | --- | --- | --- |
 | ![角色管理](docs/images/characters.png) | ![角色详情](docs/images/management.png) | ![聊天](docs/images/chat.png) |
 
-| 桌面宠物与悬浮操作栏 | 快捷输入框 |
-| --- | --- |
-| ![桌面宠物](docs/images/pet.png) | ![快捷输入框](docs/images/quick-chat.png) |
+| 桌面宠物与悬浮操作栏 | 快捷输入框 | 实时通话 |
+| --- | --- | --- |
+| ![桌面宠物](docs/images/pet.png) | ![快捷输入框](docs/images/quick-chat.png) | ![实时通话](docs/images/call.jpg) |
+
+### 动画预览
+
+| 待机 | 工作中 | 戳一戳 | 成功 |
+| --- | --- | --- | --- |
+| ![待机](docs/images/preview/idle.webp) | ![工作中](docs/images/preview/running.webp) | ![戳一戳](docs/images/preview/poke.webp) | ![成功](docs/images/preview/success.webp) |
+
+| 打招呼 | 等待 | 失败 | 拖拽中 |
+| --- | --- | --- | --- |
+| ![打招呼](docs/images/preview/waving.webp) | ![等待](docs/images/preview/waiting.webp) | ![失败](docs/images/preview/failed.webp) | ![拖拽中](docs/images/preview/dragging.webp) |
+
+除了上面 8 种核心状态，`tomo-webm` 角色包还支持可选的「检查中（review）」状态、同一状态多变体随机轮播，以及最多 16 个自定义空闲/点击互动动作（`extras`）；应用内也兼容存量 PetDex 精灵图集。
 
 ## 下载
 

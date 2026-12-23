@@ -43,9 +43,21 @@ It plugs into agents through their native hook systems and receives events over 
 | --- | --- | --- |
 | ![Characters](docs/images/characters.png) | ![Character detail](docs/images/management.png) | ![Chat](docs/images/chat.png) |
 
-| Desktop pet & toolbar | Quick chat |
-| --- | --- |
-| ![Desktop pet](docs/images/pet.png) | ![Quick chat](docs/images/quick-chat.png) |
+| Desktop pet & toolbar | Quick chat | Voice call |
+| --- | --- | --- |
+| ![Desktop pet](docs/images/pet.png) | ![Quick chat](docs/images/quick-chat.png) | ![Voice call](docs/images/call.jpg) |
+
+### Animation Preview
+
+| Idle | Working | Poke | Success |
+| --- | --- | --- | --- |
+| ![Idle](docs/images/preview/idle.webp) | ![Working](docs/images/preview/running.webp) | ![Poke](docs/images/preview/poke.webp) | ![Success](docs/images/preview/success.webp) |
+
+| Waving | Waiting | Failed | Dragging |
+| --- | --- | --- | --- |
+| ![Waving](docs/images/preview/waving.webp) | ![Waiting](docs/images/preview/waiting.webp) | ![Failed](docs/images/preview/failed.webp) | ![Dragging](docs/images/preview/dragging.webp) |
+
+Beyond these 8 core states, `tomo-webm` character packages also support an optional `review` state, multiple random variants per state, and up to 16 custom idle/click interaction clips (`extras`), while remaining compatible with legacy PetDex sprite sheets.
 
 ## Download
 
