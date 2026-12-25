@@ -1,3 +1,4 @@
+import * as React from "react"
 import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
@@ -75,7 +76,7 @@ function slotName(slot: PromptSlotSnapshot): string {
  * 布局是「装配流水线」：纵向时间线表达组装顺序，顶部预算条显示三组占比。
  * 空会话没有生成快照，右侧给空状态。
  */
-export function PromptInspector({
+function PromptInspectorImpl({
   message,
   prompt,
   onClose,
@@ -183,6 +184,8 @@ export function PromptInspector({
     </aside>
   )
 }
+
+export const PromptInspector = React.memo(PromptInspectorImpl)
 
 function BudgetBar({ prompt }: { prompt: PromptSlotSnapshot[] }) {
   const total = prompt.reduce((sum, slot) => sum + slot.tokens, 0)

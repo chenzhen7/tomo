@@ -34,58 +34,110 @@ import { EmojiPicker } from "./emoji-picker"
 /** 「管理模型…」是一个动作项，不落库；用不会与条目 id 冲突的哨兵值 */
 const MANAGE_MODELS = "__manage__"
 
-export function Composer({
-  value,
-  onChange,
-  onSend,
-  onStop,
-  streaming,
-  disabled,
-  hasModel,
-  models,
-  currentModelId,
-  thinking,
-  thinkingCapability,
-  contextUsage,
-  onUseModel,
-  onOpenSettings,
-  onThinkingChange,
-}: {
-  value: string
-  onChange: (value: string) => void
-  onSend: () => void
-  onStop: () => void
-  streaming: boolean
-  disabled: boolean
-  hasModel: boolean
-  models: ChatModelOption[]
-  currentModelId: string | null
-  thinking: ThinkingState | null
-  thinkingCapability: ThinkingSpec | null
-  /** 下一轮请求的上下文占用；null = 未配置模型 / 尚未取到 */
-  contextUsage: ChatContextUsage | null
-  onUseModel: (modelId: string) => void
-  onOpenSettings: () => void
-  onThinkingChange: (enabled: boolean, level: ThinkingLevel | null) => void
-}) {
-  const [emojiOpen, setEmojiOpen] = React.useState(false)
-  const canSend = hasModel && !streaming && !disabled && value.trim().length > 0
-  /** `items` 供 SelectValue 把当前模型显示成 label，而不是 id */
-  const modelOptions = models.map((model) => ({
-    value: model.id,
-    label: model.label,
-  }))
-  /** 触发框与选项列表共用：厂商图标 + 名称 */
-  const modelLabel = (value: string | null) => {
-    const model = models.find((m) => m.id === value)
-    if (model === undefined) return "选择模型"
-    return (
-      <>
-        <VendorIcon vendor={model.vendor} className="size-3.5" />
-        {model.label}
-      </>
-    )
+export interface ComposerHandle {
+  getValue: () => string
+  setValue: (next: string) => void
+}
+
+const ComposerImpl = React.forwardRef<
+  ComposerHandle,
+  {
+    sessionId: number
+    loadDraft: (sessionId: number) => string
+    onDraftChange: (value: string) => void
+    onSend: (text: string) => void
+    onStop: () => void
+    streaming: boolean
+    disabled: boolean
+    hasModel: boolean
+    models: ChatModelOption[]
+    currentModelId: string | null
+    thinking: ThinkingState | null
+    thinkingCapability: ThinkingSpec | null
+    /** 下一轮请求的上下文占用；null = 未配置模型 / 尚未取到 */
+    contextUsage: ChatContextUsage | null
+    onUseModel: (modelId: string) => void
+    onOpenSettings: () => void
+    onThinkingChange: (enabled: boolean, level: ThinkingLevel | null) => void
   }
+>(function Composer(
+  {
+    sessionId,
+    loadDraft,
+    onDraftChange,
+    onSend,
+    onStop,
+    streaming,
+    disabled,
+    hasModel,
+    models,
+    currentModelId,
+    thinking,
+    thinkingCapability,
+    contextUsage,
+    onUseModel,
+    onOpenSettings,
+    onThinkingChange,
+  },
+  ref,
+) {
+  // 输入草稿下沉到 Composer：打字只重渲染输入框，不牵动整棵聊天页面。
+  // 父级以 sessionId 为 key，切会话时自然重挂载并读取该会话草稿。
+  const [value, setValue] = React.useState(() => loadDraft(sessionId))
+  const valueRef = React.useRef(value)
+  const [emojiOpen, setEmojiOpen] = React.useState(false)
+
+  const updateValue = React.useCallback(
+    (next: string) => {
+      valueRef.current = next
+      setValue(next)
+      onDraftChange(next)
+    },
+    [onDraftChange],
+  )
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      getValue: () => valueRef.current,
+      setValue: (next: string) => {
+        valueRef.current = next
+        setValue(next)
+      },
+    }),
+    [],
+  )
+
+  const canSend = hasModel && !streaming && !disabled && value.trim().length > 0
+  const submit = () => {
+    const trimmed = value.trim()
+    if (!trimmed) return
+    updateValue("")
+    onSend(trimmed)
+  }
+  /** `items` 供 SelectValue 把当前模型显示成 label，而不是 id */
+  const modelOptions = React.useMemo(
+    () =>
+      models.map((model) => ({
+        value: model.id,
+        label: model.label,
+      })),
+    [models],
+  )
+  /** 触发框与选项列表共用：厂商图标 + 名称 */
+  const modelLabel = React.useCallback(
+    (modelId: string | null) => {
+      const model = models.find((m) => m.id === modelId)
+      if (model === undefined) return "选择模型"
+      return (
+        <>
+          <VendorIcon vendor={model.vendor} className="size-3.5" />
+          {model.label}
+        </>
+      )
+    },
+    [models],
+  )
 
   if (!hasModel) {
     return (
@@ -111,7 +163,7 @@ export function Composer({
       <div className="chat-composer mx-auto flex max-w-3xl flex-col rounded-4xl bg-input/40 p-2 pl-4">
         <Textarea
           value={value}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => updateValue(e.target.value)}
           onKeyDown={(e) => {
             // 输入法组词中的 Enter 是选词，不能当发送
             if (e.nativeEvent.isComposing) return
@@ -119,7 +171,7 @@ export function Composer({
             // Enter 发送；带修饰键的 Enter 交给 textarea 换行
             if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return
             e.preventDefault()
-            if (canSend) onSend()
+            if (canSend) submit()
           }}
           placeholder="和角色说点什么…（Enter 发送，Shift/Ctrl + Enter 换行）"
           className="max-h-48 min-h-10 w-full border-0 bg-transparent px-0 py-2 shadow-none focus-visible:ring-0"
@@ -149,7 +201,7 @@ export function Composer({
                 className="isolate z-50"
               >
                 <PopoverPrimitive.Popup className="rounded-3xl bg-popover/95 p-2 text-popover-foreground shadow-lg ring-1 ring-foreground/5 backdrop-blur-xl outline-none dark:ring-foreground/10">
-                  <EmojiPicker onPick={(emoji) => onChange(value + emoji)} />
+                  <EmojiPicker onPick={(emoji) => updateValue(value + emoji)} />
                 </PopoverPrimitive.Popup>
               </PopoverPrimitive.Positioner>
             </PopoverPrimitive.Portal>
@@ -203,7 +255,7 @@ export function Composer({
             ) : (
               <Button
                 size="icon-sm"
-                onClick={onSend}
+                onClick={submit}
                 disabled={!canSend}
                 title="发送（Enter）"
               >
@@ -216,7 +268,9 @@ export function Composer({
       </div>
     </div>
   )
-}
+})
+
+export const Composer = React.memo(ComposerImpl)
 
 /**
  * 上下文占用：环形进度 + 百分比，悬停给出 token 明细。

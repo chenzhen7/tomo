@@ -82,6 +82,9 @@ function MessageListImpl({
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const stickToBottom = React.useRef(true)
+  const scrollRafRef = React.useRef<number | null>(null)
+  const [previewSticker, setPreviewSticker] =
+    React.useState<MessageStickerView | null>(null)
   const voiceState = useVoiceState(sessionId)
   const voicePlayer = useVoicePlayer()
   const expandVoiceState = voiceState.expand
@@ -108,12 +111,39 @@ function MessageListImpl({
     [expandVoiceState],
   )
 
-  // 新内容到达时贴底；用户主动往上翻后就不再抢滚动位置
+  // 新内容到达时贴底，合并到 rAF 避免流式期间反复强排
   React.useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !stickToBottom.current) return
-    el.scrollTop = el.scrollHeight
+    if (!stickToBottom.current) return
+    if (scrollRafRef.current !== null) return
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      const el = scrollRef.current
+      if (!el || !stickToBottom.current) return
+      el.scrollTop = el.scrollHeight
+    })
   }, [messages, notice, emotionChanges])
+
+  React.useEffect(
+    () => () => {
+      if (scrollRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = null
+      }
+    },
+    [],
+  )
+
+  const emotionChangesByMessage = React.useMemo(() => {
+    if (!emotionChanges || emotionChanges.length === 0) return null
+    const map = new Map<number, EmotionChange[]>()
+    for (const change of emotionChanges) {
+      if (change.afterMessageId === null) continue
+      const list = map.get(change.afterMessageId)
+      if (list) list.push(change)
+      else map.set(change.afterMessageId, [change])
+    }
+    return map
+  }, [emotionChanges])
 
   const now = new Date()
   let noticeIndex = -1
@@ -190,10 +220,11 @@ function MessageListImpl({
                   onStopVoice={voicePlayer.stop}
                   onExpandVoice={expandVoice}
                   onExpandVoiceOnly={expandVoiceOnly}
+                  onPreviewSticker={setPreviewSticker}
                 />
-                {emotionChanges
-                  ?.filter((change) => change.afterMessageId === message.id)
-                  .map((change, changeIndex) => (
+                {emotionChangesByMessage
+                  ?.get(message.id)
+                  ?.map((change, changeIndex) => (
                     <div
                       key={`${message.id}-emotion-${changeIndex}`}
                       className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground"
@@ -227,6 +258,30 @@ function MessageListImpl({
           )
         })}
       </div>
+
+      {/* 整张消息列表共用一个贴纸放大弹窗，避免每条消息各自挂载 Dialog */}
+      <Dialog
+        open={previewSticker !== null}
+        onOpenChange={(open) => {
+          if (!open) setPreviewSticker(null)
+        }}
+      >
+        <DialogContent
+          showCloseButton
+          className="flex max-w-[min(90vw,40rem)] items-center justify-center bg-transparent p-0 shadow-none ring-0"
+        >
+          <DialogTitle className="sr-only">
+            {previewSticker?.id}
+          </DialogTitle>
+          {previewSticker?.url && (
+            <img
+              src={previewSticker.url}
+              alt={previewSticker.id}
+              className="max-h-[80vh] max-w-full rounded-3xl object-contain"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -252,6 +307,7 @@ function MessageItemImpl({
   onStopVoice,
   onExpandVoice,
   onExpandVoiceOnly,
+  onPreviewSticker,
 }: {
   message: MessageView
   characterName: string
@@ -275,13 +331,12 @@ function MessageItemImpl({
   onStopVoice: () => void
   onExpandVoice: (messageId: number, segmentId: string) => void
   onExpandVoiceOnly: (messageId: number, segmentId: string) => void
+  onPreviewSticker: (sticker: MessageStickerView) => void
 }) {
   const [editing, setEditing] = React.useState(false)
   const [draft, setDraft] = React.useState("")
   const [saving, setSaving] = React.useState(false)
   const [expanded, setExpanded] = React.useState(false)
-  const [previewSticker, setPreviewSticker] =
-    React.useState<MessageStickerView | null>(null)
 
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
@@ -424,7 +479,7 @@ function MessageItemImpl({
                 <StickerBubble
                   key={segment.id}
                   sticker={segment.sticker}
-                  onOpen={() => setPreviewSticker(segment.sticker)}
+                  onOpen={() => onPreviewSticker(segment.sticker)}
                 />
               )
             }
@@ -497,29 +552,6 @@ function MessageItemImpl({
           )}
 
           {revealing && <TypingIndicator />}
-
-          <Dialog
-            open={previewSticker !== null}
-            onOpenChange={(open) => {
-              if (!open) setPreviewSticker(null)
-            }}
-          >
-            <DialogContent
-              showCloseButton
-              className="flex max-w-[min(90vw,40rem)] items-center justify-center bg-transparent p-0 shadow-none ring-0"
-            >
-              <DialogTitle className="sr-only">
-                {previewSticker?.id}
-              </DialogTitle>
-              {previewSticker?.url && (
-                <img
-                  src={previewSticker.url}
-                  alt={previewSticker.id}
-                  className="max-h-[80vh] max-w-full rounded-3xl object-contain"
-                />
-              )}
-            </DialogContent>
-          </Dialog>
 
           {isFailed && (
             <div className="mt-2 w-full rounded-2xl bg-destructive/10 px-3 py-2 text-xs text-destructive">
