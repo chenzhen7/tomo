@@ -44,16 +44,22 @@ export function outlineWidth(dpr: number): number {
   return Math.max(1, Math.round(PET_OUTLINE_WIDTH_CSS * dpr))
 }
 
+const outlineOffsetsCache = new Map<number, ReadonlyArray<readonly [number, number]>>()
+
 /**
  * 剪影的 8 方向偏移（设备像素）。取圆周上的点而不取 (±r, ±r) 方角：
  * 方角并集在对角线方向比轴向宽 √2 倍，描边拐角会显得塌。
  */
 export function outlineOffsets(radius: number): ReadonlyArray<readonly [number, number]> {
-  return Array.from({ length: 8 }, (_, i) => {
+  const cached = outlineOffsetsCache.get(radius)
+  if (cached) return cached
+  const offsets = Array.from({ length: 8 }, (_, i) => {
     const angle = (i * Math.PI) / 4
     return [
       Math.round(radius * Math.cos(angle)),
       Math.round(radius * Math.sin(angle)),
     ] as const
   })
+  outlineOffsetsCache.set(radius, offsets)
+  return offsets
 }

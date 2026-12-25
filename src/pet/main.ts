@@ -33,7 +33,7 @@ import {
   PET_STATE_ROWS,
   PET_TOOLBAR_LANE_HEIGHT,
   WEBM_ALL_STATES,
-  frameStep,
+  nextFrameStep,
   resolveWebmState,
   type PetBodyDescriptor,
   type PetBubbleAppearance,
@@ -71,6 +71,17 @@ function applyBubbleAnchor() {
   )
 }
 
+let cachedCanvasRect: DOMRect | null = null
+
+function getCanvasRect(): DOMRect {
+  if (!cachedCanvasRect) cachedCanvasRect = canvas.getBoundingClientRect()
+  return cachedCanvasRect
+}
+
+function invalidateCanvasRect() {
+  cachedCanvasRect = null
+}
+
 function applyLayout() {
   const { bodySize, bodyOffset, stageSize, stageOffset } = layout
   canvas.style.width = `${stageSize.width}px`
@@ -84,6 +95,7 @@ function applyLayout() {
   style.setProperty("--pet-stage-width", `${stageSize.width}px`)
   style.setProperty("--pet-stage-height", `${stageSize.height}px`)
   style.setProperty("--pet-bubble-width", `${PET_BUBBLE_WIDTH}px`)
+  invalidateCanvasRect()
   applyBubbleAnchor()
 }
 applyLayout()
@@ -213,14 +225,23 @@ function updateBubbleMarks(tone: PetBubbleTone) {
 function scheduleBubbleLayout() {
   requestAnimationFrame(() => {
     if (!bubble.classList.contains("visible")) return
-    let size = appearance.fontSize
-    bubbleCard.style.fontSize = `${size}px`
-    while (
-      size > PET_BUBBLE_FONT_SIZE_MIN &&
-      bubbleCard.offsetHeight > MAX_BUBBLE_CARD_HEIGHT
-    ) {
-      size--
-      bubbleCard.style.fontSize = `${size}px`
+    let low = PET_BUBBLE_FONT_SIZE_MIN
+    let high = appearance.fontSize
+    bubbleCard.style.fontSize = `${high}px`
+    if (bubbleCard.offsetHeight > MAX_BUBBLE_CARD_HEIGHT) {
+      let best = low
+      high--
+      while (low <= high) {
+        const mid = (low + high) >> 1
+        bubbleCard.style.fontSize = `${mid}px`
+        if (bubbleCard.offsetHeight <= MAX_BUBBLE_CARD_HEIGHT) {
+          best = mid
+          low = mid + 1
+        } else {
+          high = mid - 1
+        }
+      }
+      bubbleCard.style.fontSize = `${best}px`
     }
     if (appearance.style === "comic") {
       drawBubbleShape(
@@ -286,14 +307,18 @@ function applyBubbleAppearance(next: PetBubbleAppearance) {
   bubbleName.textContent = next.speaker ?? ""
   rerenderBubble()
   // 按需拉取所选字体 CSS（未选中的大字库不进首屏）；加载完再量一次，漫画轮廓随之重画
-  void ensureBubbleFontLoaded(next.font).then(() =>
-    document.fonts
-      .load(
-        `${PET_BUBBLE_FONT_WEIGHT[next.font]} ${next.fontSize}px ${PET_BUBBLE_FONT_FACE[next.font]}`,
-      )
-      .then(rerenderBubble)
-  )
+  const fontSpec = `${PET_BUBBLE_FONT_WEIGHT[next.font]} ${next.fontSize}px ${PET_BUBBLE_FONT_FACE[next.font]}`
+  void ensureBubbleFontLoaded(next.font).then(() => {
+    if (document.fonts.check(fontSpec)) return
+    return document.fonts.load(fontSpec).then(rerenderBubble)
+  })
 }
+
+bubble.addEventListener("transitionend", (e) => {
+  if (e.target !== bubble || e.propertyName !== "opacity") return
+  if (bubble.classList.contains("visible")) return
+  bubbleText.replaceChildren()
+})
 
 /**
  * 显示一条台词；`null` = 立即清掉。计时器只在渲染进程里——气泡是窗口内的瞬时展示，
@@ -319,7 +344,11 @@ function setBubble(
     currentText = null
     clearTyper()
     // 只收可见性：文字留到 120ms 淡出结束，否则会看见一个空壳白泡先消失
-    bubble.classList.remove("visible")
+    if (!bubble.classList.contains("visible")) {
+      bubbleText.replaceChildren()
+    } else {
+      bubble.classList.remove("visible")
+    }
     return
   }
   currentText = text
@@ -332,6 +361,8 @@ function setBubble(
   scheduleBubbleLayout()
   if (sticky) return
   bubbleTimer = setTimeout(() => {
+    currentText = null
+    clearTyper()
     bubble.classList.remove("visible")
     bubbleTimer = null
   }, bubbleDurationMs(text))
@@ -359,12 +390,14 @@ function petSheetDecodeWidth(): number {
   return framePx * PET_SHEET_COLUMNS
 }
 
-/** WebM 身体描述符、视频缓存池与当前播放中的视频元素 */
+/** WebM 身体描述符、LRU 视频缓存池与当前播放中的视频元素 */
+const WEBM_VIDEO_POOL_MAX = 4
 let webmBody: Extract<PetBodyDescriptor, { kind: "webm" }> | null = null
 const webmVideoPool = new Map<string, HTMLVideoElement>()
+let webmIdleUrl: string | null = null
 let activeVideo: HTMLVideoElement | null = null
 let activeVideoRvfcId: number | null = null
-let webmHitData: ImageData | null = null
+let webmHitData: { width: number; height: number; data: Uint8ClampedArray } | null = null
 let headMeasureVideo: HTMLVideoElement | null = null
 let sourceGeneration = 0
 
@@ -416,25 +449,34 @@ const nextFrameCanvas = document.createElement("canvas")
 const nextFrameCtx = nextFrameCanvas.getContext("2d")!
 let crossfadePending = false
 let crossfadeStartedAt: number | null = null
+let crossfadeRafId: number | null = null
 let hasPaintedWebmFrame = false
+let hitPaintedKey: string | null = null
 
 /**
  * 画布备份存储 = CSS 显示尺寸 × 设备像素比。
  *
- * 每帧检查一次：窗口被拖到缩放比例不同的显示器上时 DPR 会变，不重设就会退回到
- * 「备份存储 ≠ 设备像素」的状态，合成器又会重采样一次。命中检测画布与两张描边层同步同尺寸，
- * `alphaAt` 才能按同一套坐标读像素。
+ * 命中检测画布保持 1× CSS 分辨率（2× DPR 下像素少 4 倍），由 `alphaAt` 按画布比例采样。
  */
 function syncBackingStore(): boolean {
   const dpr = window.devicePixelRatio || 1
   const width = Math.max(1, Math.round(layout.stageSize.width * dpr))
   const height = Math.max(1, Math.round(layout.stageSize.height * dpr))
-  if (canvas.width === width && canvas.height === height) return false
-  // 改尺寸会清空画布并重置上下文状态；主循环据此知道必须整帧重画
+  const hitW = Math.max(1, Math.round(layout.stageSize.width))
+  const hitH = Math.max(1, Math.round(layout.stageSize.height))
+  if (
+    canvas.width === width &&
+    canvas.height === height &&
+    hitCanvas.width === hitW &&
+    hitCanvas.height === hitH
+  ) {
+    return false
+  }
+  // 改尺寸会清空画布并重置上下文状态；调用方据此知道必须整帧重画
   canvas.width = width
   canvas.height = height
-  hitCanvas.width = width
-  hitCanvas.height = height
+  hitCanvas.width = hitW
+  hitCanvas.height = hitH
   artCanvas.width = width
   artCanvas.height = height
   silhouetteCanvas.width = width
@@ -443,8 +485,12 @@ function syncBackingStore(): boolean {
   prevFrameCanvas.height = height
   nextFrameCanvas.width = width
   nextFrameCanvas.height = height
+  cancelCrossfadeLoop()
   crossfadePending = false
   crossfadeStartedAt = null
+  webmHitData = null
+  hitPaintedKey = null
+  invalidateCanvasRect()
   return true
 }
 syncBackingStore()
@@ -465,9 +511,36 @@ function isWebmTransient(target: PetActionTarget, resolved: WebmState): boolean 
   return WEBM_STATE_KIND[resolved] === "transient"
 }
 
+function disposeVideo(video: HTMLVideoElement) {
+  video.pause()
+  video.onended = null
+  video.removeAttribute("src")
+  video.load()
+}
+
+function evictWebmVideoIfNeeded() {
+  while (webmVideoPool.size >= WEBM_VIDEO_POOL_MAX) {
+    let evicted = false
+    for (const [entryUrl, entryVideo] of webmVideoPool) {
+      if (entryVideo === activeVideo || entryUrl === webmIdleUrl) continue
+      webmVideoPool.delete(entryUrl)
+      disposeVideo(entryVideo)
+      evicted = true
+      break
+    }
+    if (!evicted) break
+  }
+}
+
 function getOrCreateVideo(url: string): HTMLVideoElement {
   const existing = webmVideoPool.get(url)
-  if (existing) return existing
+  if (existing) {
+    // 刷新 LRU 顺序（Map 末尾为最近使用）
+    webmVideoPool.delete(url)
+    webmVideoPool.set(url, existing)
+    return existing
+  }
+  evictWebmVideoIfNeeded()
   const video = document.createElement("video")
   video.muted = true
   video.playsInline = true
@@ -476,6 +549,13 @@ function getOrCreateVideo(url: string): HTMLVideoElement {
   video.src = url
   webmVideoPool.set(url, video)
   return video
+}
+
+function cancelCrossfadeLoop() {
+  if (crossfadeRafId !== null) {
+    cancelAnimationFrame(crossfadeRafId)
+    crossfadeRafId = null
+  }
 }
 
 function cancelActiveRvfc() {
@@ -487,12 +567,14 @@ function cancelActiveRvfc() {
 
 function clearWebmEngine() {
   cancelActiveRvfc()
+  cancelCrossfadeLoop()
   if (activeVideo) {
     activeVideo.pause()
     activeVideo.onended = null
   }
   activeVideo = null
   webmBody = null
+  webmIdleUrl = null
   webmHitData = null
   headMeasureVideo = null
   measuredHeadRatio = null
@@ -502,10 +584,7 @@ function clearWebmEngine() {
   prevFrameCtx.clearRect(0, 0, prevFrameCanvas.width, prevFrameCanvas.height)
   nextFrameCtx.clearRect(0, 0, nextFrameCanvas.width, nextFrameCanvas.height)
   for (const video of webmVideoPool.values()) {
-    video.pause()
-    video.onended = null
-    video.removeAttribute("src")
-    video.load()
+    disposeVideo(video)
   }
   webmVideoPool.clear()
 }
@@ -583,13 +662,10 @@ function applyWebmState(target: PetActionTarget, variant: number, forceRestart: 
       crossfadeStartedAt = null
     }
     cancelActiveRvfc()
+    cancelCrossfadeLoop()
     if (prevVideo) {
       prevVideo.pause()
       prevVideo.onended = null
-      // 后台把切走的瞬时视频复位到首帧，避免下次点击时临时等 VP9 seek
-      if (!prevVideo.loop && prevVideo.readyState >= 1 && prevVideo.currentTime > 0) {
-        prevVideo.currentTime = 0
-      }
     }
     activeVideo = nextVideo
   }
@@ -647,6 +723,7 @@ function setState(signal: PetActionTarget | { state: PetActionTarget; variant?: 
   console.log(`[pet] setState ${currentState} → ${petState}`)
   currentState = petState
   stateStartedAt = performance.now()
+  if (bodyMode === "petdex") schedulePetTick()
 }
 
 /**
@@ -655,12 +732,12 @@ function setState(signal: PetActionTarget | { state: PetActionTarget; variant?: 
 function currentFrame(now: number): number | null {
   if (!sheet || !geo) return null
   const petState = currentState as PetState
-  return frameStep(
+  return nextFrameStep(
     petState,
     now - stateStartedAt,
     // 瞬时态分类的唯一事实源（别在这里另立名单）
     PET_STATE_KIND[petState] === "transient",
-  )
+  ).frame
 }
 
 /**
@@ -676,12 +753,12 @@ function drawSprite(
   frame: number,
   row: number,
   inset: number,
+  scale = window.devicePixelRatio || 1,
 ) {
   if (!sheet || !geo) return
-  const dpr = window.devicePixelRatio || 1
   const { width, height } = target.canvas
-  const dw = Math.max(1, layout.bodySize.width * dpr - inset * 2)
-  const dh = Math.max(1, layout.bodySize.height * dpr - inset * 2)
+  const dw = Math.max(1, layout.bodySize.width * scale - inset * 2)
+  const dh = Math.max(1, layout.bodySize.height * scale - inset * 2)
   const dx = (width - dw) / 2
   const dy = height - inset - dh
   target.clearRect(0, 0, width, height)
@@ -707,18 +784,19 @@ let outlineStyle: PetOutlineStyle = DEFAULT_PET_OUTLINE_STYLE
  * 精灵四周要给描边让出的设备像素。`none` 时为 0——不画描边就不该缩，
  * 否则关掉描边宠物会莫名小一圈。主画布与命中检测必须用同一个值。
  */
-function outlineInset(): number {
-  return petOutlineColor(outlineStyle) === null
-    ? 0
-    : outlineWidth(window.devicePixelRatio || 1)
+function outlineInset(scale = window.devicePixelRatio || 1): number {
+  return petOutlineColor(outlineStyle) === null ? 0 : outlineWidth(scale)
 }
 
 /**
  * 命中检测只认**精灵本体**，不含描边：描边那一圈不是宠物像素，不该被当成可拖拽区域。
- * 内缩量仍与主画布一致，保证判定坐标和看到的本体对得上。
+ * 命中画布固定 1× CSS 分辨率，并按 `(state, row, frame, size, outlineStyle)` 去重重绘。
  */
 function drawHitFrame(frame: number, row: number) {
-  drawSprite(hitCtx, frame, row, outlineInset())
+  const key = `${currentState}|${row}|${frame}|${hitCanvas.width}x${hitCanvas.height}|${outlineStyle}`
+  if (key === hitPaintedKey) return
+  drawSprite(hitCtx, frame, row, outlineInset(1), 1)
+  hitPaintedKey = key
 }
 
 /**
@@ -729,15 +807,15 @@ function drawHitFrame(frame: number, row: number) {
 let paintedKey: string | null = null
 
 /**
- * 把当前帧画到主画布（含描边）；`frame` 为 null（图集未就绪 / 加载失败）时只清空。
- * 直接 return 会留下上一帧/上一行的残影，那比空白更像「卡住了」。
- *
- * 描边 = 当前帧剪影按 8 方向平移后取并集，最后盖上原帧。剪影用 `source-in` 给 art 层
- * 整层染色得到：保留源图的抗锯齿边缘，硬阈值会把细线啃掉。
+ * 把当前帧画到目标画布（含描边）；剪影用 `source-in` 给 art 层整层染色得到：
+ * 保留源图的抗锯齿边缘，硬阈值会把细线啃掉。
  */
-function drawCompositeWithOutline(inset: number) {
+function drawCompositeWithOutline(
+  inset: number,
+  target: CanvasRenderingContext2D = ctx,
+) {
   const color = petOutlineColor(outlineStyle)
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  target.clearRect(0, 0, target.canvas.width, target.canvas.height)
   if (color !== null) {
     silhouetteCtx.clearRect(0, 0, silhouetteCanvas.width, silhouetteCanvas.height)
     silhouetteCtx.drawImage(artCanvas, 0, 0)
@@ -746,10 +824,10 @@ function drawCompositeWithOutline(inset: number) {
     silhouetteCtx.fillRect(0, 0, silhouetteCanvas.width, silhouetteCanvas.height)
     silhouetteCtx.globalCompositeOperation = "source-over"
     for (const [dx, dy] of outlineOffsets(inset)) {
-      ctx.drawImage(silhouetteCanvas, dx, dy)
+      target.drawImage(silhouetteCanvas, dx, dy)
     }
   }
-  ctx.drawImage(artCanvas, 0, 0)
+  target.drawImage(artCanvas, 0, 0)
 }
 
 function stripLowAlpha(target: CanvasRenderingContext2D): Uint8ClampedArray {
@@ -757,6 +835,47 @@ function stripLowAlpha(target: CanvasRenderingContext2D): Uint8ClampedArray {
   clearLowAlpha(image.data)
   target.putImageData(image, 0, 0)
   return image.data
+}
+
+/**
+ * 仅合成缓存好的 prevFrameCanvas 与 nextFrameCanvas（不重跑视频回读与描边）。
+ * 返回是否仍在淡入期内。
+ */
+function compositeWebmCrossfade(now: number): boolean {
+  if (crossfadeStartedAt === null) return false
+  const t = Math.min(1, Math.max(0, (now - crossfadeStartedAt) / WEBM_CROSSFADE_MS))
+  if (t >= 1) {
+    crossfadeStartedAt = null
+    ctx.globalCompositeOperation = "source-over"
+    ctx.globalAlpha = 1
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(nextFrameCanvas, 0, 0)
+    return false
+  }
+  // 用 lighter 按 (1-e, e) 线性混合：重叠区 alpha 恒为 1，不会让白色描边从半透明身体后面透出闪白
+  const eased = 1 - (1 - t) * (1 - t)
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  ctx.globalCompositeOperation = "source-over"
+  ctx.globalAlpha = 1 - eased
+  ctx.drawImage(prevFrameCanvas, 0, 0)
+  ctx.globalCompositeOperation = "lighter"
+  ctx.globalAlpha = eased
+  ctx.drawImage(nextFrameCanvas, 0, 0)
+  ctx.globalCompositeOperation = "source-over"
+  ctx.globalAlpha = 1
+  return true
+}
+
+function ensureCrossfadeLoop() {
+  if (crossfadeRafId !== null) return
+  const tick = (now: number) => {
+    crossfadeRafId = null
+    if (bodyMode !== "webm" || crossfadeStartedAt === null) return
+    if (compositeWebmCrossfade(now)) {
+      crossfadeRafId = requestAnimationFrame(tick)
+    }
+  }
+  crossfadeRafId = requestAnimationFrame(tick)
 }
 
 function paintWebmFrame(video: HTMLVideoElement) {
@@ -767,12 +886,14 @@ function paintWebmFrame(video: HTMLVideoElement) {
     crossfadePending = false
     crossfadeStartedAt = performance.now()
   }
-  const t =
-    crossfadeStartedAt === null
-      ? 1
-      : Math.min(1, Math.max(0, (performance.now() - crossfadeStartedAt) / WEBM_CROSSFADE_MS))
+  const now = performance.now()
+  const fading =
+    crossfadeStartedAt !== null &&
+    now - crossfadeStartedAt < WEBM_CROSSFADE_MS
   drawAlignedWebmVideo(artCtx, video, inset)
   const pixels = stripLowAlpha(artCtx)
+  // 直接复用 stripLowAlpha 回读的像素缓冲用于悬停命中检测，免掉 hitCanvas 重复缩放与第二次全画布回读
+  webmHitData = { width: artCanvas.width, height: artCanvas.height, data: pixels }
   if (measuredHeadRatio === null && video === headMeasureVideo && artCanvas.height > 0) {
     const topRow = detectHeadTopRow(pixels, artCanvas.width, artCanvas.height)
     if (topRow !== null) {
@@ -780,28 +901,15 @@ function paintWebmFrame(video: HTMLVideoElement) {
       applyBubbleAnchor()
     }
   }
-  if (t < 1) {
-    // 先把新帧（含描边）画到 nextFrameCanvas，再用 lighter 按 (1-e, e) 线性混合：
-    // 重叠区 alpha 恒为 1，不会让白色描边从半透明身体后面透出闪白，也不会给残影肢体叠白底。
-    const eased = 1 - (1 - t) * (1 - t)
-    drawCompositeWithOutline(inset)
-    nextFrameCtx.clearRect(0, 0, nextFrameCanvas.width, nextFrameCanvas.height)
-    nextFrameCtx.drawImage(canvas, 0, 0)
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    ctx.globalAlpha = 1 - eased
-    ctx.drawImage(prevFrameCanvas, 0, 0)
-    ctx.globalCompositeOperation = "lighter"
-    ctx.globalAlpha = eased
-    ctx.drawImage(nextFrameCanvas, 0, 0)
-    ctx.globalCompositeOperation = "source-over"
-    ctx.globalAlpha = 1
+  if (fading) {
+    drawCompositeWithOutline(inset, nextFrameCtx)
+    if (compositeWebmCrossfade(now)) ensureCrossfadeLoop()
   } else {
+    cancelCrossfadeLoop()
     crossfadeStartedAt = null
-    drawCompositeWithOutline(inset)
+    drawCompositeWithOutline(inset, ctx)
   }
   hasPaintedWebmFrame = true
-  drawAlignedWebmVideo(hitCtx, video, inset)
-  webmHitData = null
 }
 
 function paint(frame: number | null) {
@@ -822,22 +930,51 @@ function paint(frame: number | null) {
   paintedKey = `${currentState}|${row}|${frame}`
 }
 
-function loop(now: number) {
-  // 跨显示器拖动时 DPR 会变，先对齐备份存储；尺寸变了就必须重画
-  const resized = syncBackingStore()
-  if (bodyMode === "petdex" && !dragging && sheet) {
-    const frame = currentFrame(now)
-    const key =
-      frame === null
-        ? "none"
-        : `${currentState}|${rowOf(currentState)}|${frame}`
-    if (resized || key !== paintedKey) paint(frame)
-  } else if (bodyMode === "webm" && activeVideo && (resized || crossfadeStartedAt !== null)) {
-    paintWebmFrame(activeVideo)
+let petTimer: ReturnType<typeof setTimeout> | null = null
+
+function stopPetTimer() {
+  if (petTimer !== null) {
+    clearTimeout(petTimer)
+    petTimer = null
   }
-  requestAnimationFrame(loop)
 }
-requestAnimationFrame(loop)
+
+/** PetDex 按下一帧剩余毫秒调度 setTimeout，替代 permanent rAF 空转 */
+function schedulePetTick() {
+  stopPetTimer()
+  if (bodyMode !== "petdex" || dragging || !sheet || !geo) return
+  const resized = syncBackingStore()
+  const petState = currentState as PetState
+  const { frame, delayMs } = nextFrameStep(
+    petState,
+    performance.now() - stateStartedAt,
+    PET_STATE_KIND[petState] === "transient",
+  )
+  const key = `${currentState}|${rowOf(currentState)}|${frame}`
+  if (resized || key !== paintedKey) paint(frame)
+  if (delayMs !== null) {
+    petTimer = setTimeout(schedulePetTick, delayMs)
+  }
+}
+
+let dprMediaQuery: MediaQueryList | null = null
+function handleDprChange() {
+  watchDevicePixelRatio()
+  if (syncBackingStore()) {
+    paint(currentFrame(performance.now()))
+    if (bodyMode === "petdex") schedulePetTick()
+  }
+}
+function watchDevicePixelRatio() {
+  if (dprMediaQuery) {
+    dprMediaQuery.removeEventListener("change", handleDprChange)
+  }
+  const dpr = window.devicePixelRatio || 1
+  dprMediaQuery = matchMedia(`(resolution: ${dpr}dppx)`)
+  dprMediaQuery.addEventListener("change", handleDprChange, { once: true })
+}
+watchDevicePixelRatio()
+window.addEventListener("resize", invalidateCanvasRect)
 
 // ---------------------------------------------------------------- 身体来源（主进程下发）
 
@@ -847,30 +984,23 @@ async function setSource(source: string | PetBodyDescriptor) {
   setBubble(null)
 
   if (typeof source !== "string" && source.kind === "webm") {
+    stopPetTimer()
     releaseActiveSheet()
     sheet = null
     geo = null
+    hitPaintedKey = null
     clearWebmEngine()
     bodyMode = "webm"
     webmBody = source
     syncBackingStore()
 
-    // 预加载所有核心态首变体；其余变体与 extras 在 total <= 16 时一并预加载，否则按需加载
-    const coreUrls: string[] = []
-    for (const s of WEBM_ALL_STATES) {
-      const clips = source.states[s]
-      if (clips?.[0]) coreUrls.push(clips[0].url)
-    }
-    const allUrls = [
-      ...Object.values(source.states).flatMap((arr) => (arr ?? []).map((c) => c.url)),
-      ...source.extras.map((c) => c.url),
-    ]
-    const preloadUrls = allUrls.length <= 16 ? allUrls : coreUrls
-    for (const url of preloadUrls) {
-      getOrCreateVideo(url)
-    }
-
-    const firstUrl = source.states.idle?.[0]?.url ?? preloadUrls[0]
+    // 仅预加载 idle 首变体（其余动作按需加载进 LRU 池，避免常驻 9–16 个解码器）
+    const idleUrl = source.states.idle?.[0]?.url ?? null
+    webmIdleUrl = idleUrl
+    const firstUrl =
+      idleUrl ??
+      WEBM_ALL_STATES.map((s) => source.states[s]?.[0]?.url).find(Boolean) ??
+      source.extras[0]?.url
     if (!firstUrl) {
       const message = "WebM 身体缺少可播放的视频"
       console.error(`[pet] ${message}`)
@@ -941,16 +1071,20 @@ async function setSource(source: string | PetBodyDescriptor) {
     syncBackingStore()
     // 换图集后即使 state/frame 数字没变，画出来的也是另一只，必须重画一次
     paintedKey = null
+    hitPaintedKey = null
     stateStartedAt = performance.now()
+    schedulePetTick()
     console.log(
       `[pet] 图集就绪 ${url}（${loaded.geo.frameW}×${loaded.geo.frameH}，${loaded.geo.rows} 行）`,
     )
   } catch (e) {
     if (gen !== sourceGeneration) return
+    stopPetTimer()
     releaseActiveSheet()
     // 留空：不画任何东西（不保留上一只的图，也不退回任何兜底形象）
     sheet = null
     geo = null
+    hitPaintedKey = null
     bodyMode = null
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     const message = `${e instanceof Error ? e.message : String(e)}（${url}）`
@@ -995,14 +1129,18 @@ window.tomoPet?.onToolbarSettings(toolbar.updateSettings)
 window.tomoPet?.onBubbleSettings(applyBubbleAppearance)
 window.tomoPet?.onOutlineStyle((style) => {
   outlineStyle = style
+  hitPaintedKey = null
+  paintedKey = null
   // 设置页改完立即生效：不等下一次状态切换
   paint(currentFrame(performance.now()))
+  if (bodyMode === "petdex") schedulePetTick()
 })
 window.tomoPet?.onSetScale((scale) => {
   layout = petLayout(scale)
   applyLayout()
   syncBackingStore()
   paint(currentFrame(performance.now()))
+  if (bodyMode === "petdex") schedulePetTick()
   scheduleBubbleLayout()
   // 窗口重排后旧 client 坐标不再指向原来的屏幕像素，等下一次鼠标移动重新命中。
   lastMouse = null
@@ -1010,24 +1148,26 @@ window.tomoPet?.onSetScale((scale) => {
   if (!pressed && !dragging) setInteractive(false)
 })
 
-/** 窗口内坐标 → 画布坐标（画布贴底，上方是气泡带；画布可能是 N× 备份存储） */
+/** 窗口内坐标 → 画布坐标（画布贴底，上方是气泡带） */
 function alphaAt(clientX: number, clientY: number): number {
-  const rect = canvas.getBoundingClientRect()
-  const x = Math.floor(((clientX - rect.left) / rect.width) * canvas.width)
-  const y = Math.floor(((clientY - rect.top) / rect.height) * canvas.height)
-  if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return 0
+  const rect = getCanvasRect()
+  if (rect.width <= 0 || rect.height <= 0) return 0
+  const nx = (clientX - rect.left) / rect.width
+  const ny = (clientY - rect.top) / rect.height
+  if (nx < 0 || ny < 0 || nx >= 1 || ny >= 1) return 0
 
   if (bodyMode === "webm") {
-    if (!activeVideo || activeVideo.readyState < 2) return 0
-    if (!webmHitData) {
-      webmHitData = hitCtx.getImageData(0, 0, hitCanvas.width, hitCanvas.height)
-    }
-    const idx = (y * hitCanvas.width + x) * 4 + 3
+    if (!webmHitData) return 0
+    const x = Math.floor(nx * webmHitData.width)
+    const y = Math.floor(ny * webmHitData.height)
+    const idx = (y * webmHitData.width + x) * 4 + 3
     return webmHitData.data[idx] ?? 0
   }
 
   const frame = currentFrame(performance.now())
   if (!geo || frame === null) return 0 // 图集未就绪：没有本体可命中，一律按穿透处理
+  const x = Math.floor(nx * hitCanvas.width)
+  const y = Math.floor(ny * hitCanvas.height)
   drawHitFrame(frame, rowOf(currentState))
   return hitCtx.getImageData(x, y, 1, 1).data[3]
 }
@@ -1061,10 +1201,8 @@ window.addEventListener("mousemove", (e) => {
         )
       })()
     const overPet = isPetAlpha(alphaAt(lastMouse.x, lastMouse.y))
-    toolbar.updatePointer(overPet, lastMouse.x, lastMouse.y)
-    setInteractive(
-      overPanel || overPet || toolbar.hitTest(lastMouse.x, lastMouse.y)
-    )
+    const overToolbar = toolbar.updatePointer(overPet, lastMouse.x, lastMouse.y)
+    setInteractive(overPanel || overPet || overToolbar)
   })
 })
 
@@ -1077,6 +1215,19 @@ document.documentElement.addEventListener("mouseleave", () => {
 // ---------------------------------------------------------------- 拖拽
 
 let lastDragX = 0
+let dragMoveRafId: number | null = null
+let pendingDragPoint: { x: number; y: number } | null = null
+
+function flushPendingDragMove() {
+  if (dragMoveRafId !== null) {
+    cancelAnimationFrame(dragMoveRafId)
+    dragMoveRafId = null
+  }
+  if (!pendingDragPoint) return
+  const p = pendingDragPoint
+  pendingDragPoint = null
+  window.tomoPet?.dragMove(p.x, p.y)
+}
 
 canvas.addEventListener("mousedown", (e) => {
   if (e.button !== 0) return
@@ -1097,6 +1248,7 @@ window.addEventListener("mousemove", (e) => {
     // 越过阈值这一刻才真的开始拖。主进程按「当前光标 − 窗口位置」算偏移，
     // 所以紧接着那次 dragMove 会把窗口放回原处，不会跳一下
     dragging = true
+    stopPetTimer()
     toolbar.hide()
     // 拖拽时收起气泡：跑步动画跟一块文字一起甩会显得很乱，松手也不恢复
     setBubble(null)
@@ -1113,10 +1265,21 @@ window.addEventListener("mousemove", (e) => {
       lastDragX = e.screenX
       // 换方向要重头播（走 setState 而非直接赋值，否则新方向从上一段的半截帧开始）
       setState(dx > 0 ? "running-right" : "running-left")
-      paint(currentFrame(performance.now()))
+      const frame = currentFrame(performance.now())
+      const key = frame === null ? "none" : `${currentState}|${rowOf(currentState)}|${frame}`
+      if (key !== paintedKey) paint(frame)
     }
   }
-  window.tomoPet?.dragMove(e.screenX, e.screenY)
+  pendingDragPoint = { x: e.screenX, y: e.screenY }
+  if (dragMoveRafId === null) {
+    dragMoveRafId = requestAnimationFrame(() => {
+      dragMoveRafId = null
+      if (!pendingDragPoint) return
+      const p = pendingDragPoint
+      pendingDragPoint = null
+      window.tomoPet?.dragMove(p.x, p.y)
+    })
+  }
 })
 
 window.addEventListener("mouseup", (e) => {
@@ -1137,6 +1300,8 @@ window.addEventListener("mouseup", (e) => {
     return
   }
   dragging = false
+  flushPendingDragMove()
+  if (bodyMode === "petdex") schedulePetTick()
   // 松手后播什么不在这里猜：拖拽期间可能已有事件改了状态机的状态，本地拍一个 idle
   // 就是第二份事实源（且会闪一下）。主进程收到 dragEnd 会按状态机当时的真相下发。
   window.tomoPet?.dragEnd()

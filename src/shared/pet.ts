@@ -423,12 +423,20 @@ export const PET_STATE_FRAME_MS: Record<PetState, readonly number[]> = {
   review: uniform(6, 150, 280),
 }
 
+/** 预计算的各状态一轮总时长（ms），避免调度热路径反复 `.reduce()` */
+export const PET_STATE_DURATION_MS: Record<PetState, number> = Object.fromEntries(
+  Object.entries(PET_STATE_FRAME_MS).map(([state, frames]) => [
+    state,
+    frames.reduce((sum, ms) => sum + ms, 0),
+  ]),
+) as Record<PetState, number>
+
 /**
  * 该状态一轮播完的总时长（ms）。**瞬时态的归位时刻由它决定**：主进程按这个数定闹钟、
  * 到点自己归位，不等渲染进程回报——渲染进程随时会被抢占，一停就把状态机永久卡住。
  */
 export function stateDurationMs(state: PetState): number {
-  return PET_STATE_FRAME_MS[state].reduce((sum, ms) => sum + ms, 0)
+  return PET_STATE_DURATION_MS[state]
 }
 
 /**
@@ -463,11 +471,33 @@ export function frameStep(
   elapsedMs: number,
   transient: boolean,
 ): number {
+  return nextFrameStep(state, elapsedMs, transient).frame
+}
+
+/**
+ * 返回当前应显示的帧下标，以及距下一帧切换的剩余毫秒数（`delayMs === null` 表示
+ * 瞬时态已停在末帧，无需再排定时器）。供渲染器用 `setTimeout` 按需唤醒，替代空转 rAF。
+ */
+export function nextFrameStep(
+  state: PetState,
+  elapsedMs: number,
+  transient: boolean,
+): { frame: number; delayMs: number | null } {
   const frameMs = PET_STATE_FRAME_MS[state]
-  if (transient && elapsedMs >= stateDurationMs(state)) {
-    return frameMs.length - 1 // 停末帧等主进程归位
+  const total = PET_STATE_DURATION_MS[state]
+  if (transient && elapsedMs >= total) {
+    return { frame: frameMs.length - 1, delayMs: null }
   }
-  return frameAtMs(elapsedMs, frameMs)
+  const safeElapsed = Math.max(0, elapsedMs)
+  let remaining = safeElapsed % total
+  for (let i = 0; i < frameMs.length - 1; i++) {
+    if (remaining < frameMs[i]) {
+      return { frame: i, delayMs: Math.max(1, Math.ceil(frameMs[i] - remaining)) }
+    }
+    remaining -= frameMs[i]
+  }
+  const last = frameMs[frameMs.length - 1]
+  return { frame: frameMs.length - 1, delayMs: Math.max(1, Math.ceil(last - remaining)) }
 }
 
 /**
