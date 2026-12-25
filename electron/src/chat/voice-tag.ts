@@ -200,3 +200,206 @@ function runLength(text: string, start: number, char: string): number {
   while (end < text.length && text[end] === char) end += 1
   return end - start
 }
+
+/**
+ * 增量语音标记过滤器：维护代码块/行内代码状态，仅扫描新到达分片与未闭合尾巴，
+ * 避免单气泡流式期间每 token 从下标 0 重扫整段文本。
+ */
+export class VoiceTagFilter {
+  private readonly paired: boolean
+  private buffer = ""
+  private fenceChar: string | null = null
+  private inlineTicks = 0
+  private inUrl = false
+  private atLineStart = true
+
+  constructor(options: VoiceTagOptions = {}) {
+    this.paired = options.paired === true
+  }
+
+  push(chunk: string): string {
+    if (!chunk) return ""
+    const raw = this.buffer + chunk
+    this.buffer = ""
+    let out = ""
+    let i = 0
+    let emittedStart = 0
+
+    const flushUpTo = (end: number) => {
+      if (end > emittedStart) {
+        out += raw.slice(emittedStart, end)
+        this.atLineStart = raw[end - 1] === "\n"
+      }
+      i = end
+      emittedStart = end
+    }
+
+    const skipTo = (end: number) => {
+      if (i > emittedStart) out += raw.slice(emittedStart, i)
+      if (end > i) this.atLineStart = raw[end - 1] === "\n"
+      i = end
+      emittedStart = end
+    }
+
+    const holdTail = () => {
+      if (i > emittedStart) out += raw.slice(emittedStart, i)
+      this.buffer = raw.slice(i)
+    }
+
+    while (i < raw.length) {
+      const char = raw[i]
+      const lineStart = i === 0 ? this.atLineStart : raw[i - 1] === "\n"
+
+      if (this.inUrl) {
+        if (/\s/.test(char)) {
+          this.inUrl = false
+          flushUpTo(i + 1)
+          continue
+        }
+        i += 1
+        continue
+      }
+
+      if (this.fenceChar !== null) {
+        if (lineStart && char === this.fenceChar) {
+          const run = runLength(raw, i, this.fenceChar)
+          if (run >= 3) {
+            flushUpTo(i + run)
+            while (i < raw.length && raw[i] !== "\n") i += 1
+            emittedStart = i
+            this.fenceChar = null
+            continue
+          }
+          if (i + run === raw.length) {
+            holdTail()
+            return out
+          }
+        }
+        i += 1
+        continue
+      }
+
+      if (this.inlineTicks > 0) {
+        if (char === "`") {
+          const run = runLength(raw, i, "`")
+          if (i + run === raw.length) {
+            holdTail()
+            return out
+          }
+          flushUpTo(i + run)
+          if (run === this.inlineTicks) this.inlineTicks = 0
+          continue
+        }
+        i += 1
+        continue
+      }
+
+      if (lineStart && (char === "`" || char === "~")) {
+        const run = runLength(raw, i, char)
+        if (run >= 3) {
+          flushUpTo(i + run)
+          this.fenceChar = char
+          continue
+        }
+        if (i + run === raw.length) {
+          holdTail()
+          return out
+        }
+      }
+
+      if (startsUrl(raw, i)) {
+        this.inUrl = true
+        let end = i
+        while (end < raw.length && !/\s/.test(raw[end])) end += 1
+        if (end < raw.length) this.inUrl = false
+        flushUpTo(end)
+        continue
+      }
+      if (isPartialUrlPrefix(raw, i)) {
+        holdTail()
+        return out
+      }
+
+      if (char === "`") {
+        const run = runLength(raw, i, "`")
+        if (i + run === raw.length) {
+          holdTail()
+          return out
+        }
+        flushUpTo(i + run)
+        this.inlineTicks = run
+        continue
+      }
+
+      if (this.paired && char === "<") {
+        const end = pairedTagEnd(raw, i)
+        if (end >= 0) {
+          skipTo(end)
+          continue
+        }
+        if (isPartialPairedTag(raw.slice(i))) {
+          holdTail()
+          return out
+        }
+      }
+
+      if (char === "[") {
+        const close = raw.indexOf("]", i + 1)
+        if (close >= 0) {
+          const content = raw.slice(i + 1, close)
+          if (content.startsWith("sticker:")) {
+            flushUpTo(close + 1)
+            continue
+          }
+          if (raw[close + 1] === "(") {
+            const end = raw.indexOf(")", close + 2)
+            if (end < 0) {
+              // 链接 URL 可能跨分片：暂时压住避免把链接内的 [x] 误判成标记
+              holdTail()
+              return out
+            }
+            flushUpTo(end + 1)
+            continue
+          }
+          if (close + 1 === raw.length) {
+            // 紧随 `]` 的下一个分片可能是 `(`（Markdown 链接）
+            if (isVoiceTagContent(content)) {
+              holdTail()
+              return out
+            }
+            flushUpTo(i + 1)
+            continue
+          }
+          if (isVoiceTagContent(content)) {
+            skipTo(close + 1)
+            continue
+          }
+          i += 1
+          continue
+        }
+        const tail = raw.slice(i)
+        if (tail === "[" || looksLikePartialTag(tail)) {
+          holdTail()
+          return out
+        }
+        i += 1
+        continue
+      }
+
+      i += 1
+    }
+
+    flushUpTo(raw.length)
+    return out
+  }
+}
+
+function isPartialUrlPrefix(raw: string, i: number): boolean {
+  const tail = raw.slice(i)
+  if (tail.length >= 8) return false
+  if ("http://".startsWith(tail) || "https://".startsWith(tail)) return true
+  if ("www.".startsWith(tail)) {
+    return i === 0 || !/[A-Za-z0-9]/.test(raw[i - 1])
+  }
+  return false
+}

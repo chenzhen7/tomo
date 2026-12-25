@@ -53,7 +53,7 @@ const CARD_SHEET_WIDTH = 1536
  *
  * 舞台底色与详情页宠物栏一致，使用中性点阵，不跟随角色形象换色。
  */
-export function CharacterCard({
+export const CharacterCard = React.memo(function CharacterCard({
   character,
   active,
   onActivate,
@@ -83,21 +83,6 @@ export function CharacterCard({
   const videoRef = React.useRef<HTMLVideoElement>(null)
   const [nearView, setNearView] = React.useState(false)
   const [inView, setInView] = React.useState(false)
-  React.useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries.some((e) => e.isIntersecting)
-        setInView(visible)
-        if (visible) setNearView(true)
-      },
-      { rootMargin: "200px" }
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
   const isWebm = character.petBody?.kind === "webm"
   const webmCoverUrl = isWebm && character.petBody?.kind === "webm" ? character.petBody.coverUrl : null
   const webmIdleUrl =
@@ -105,17 +90,41 @@ export function CharacterCard({
       ? (character.petBody.states.idle?.[0]?.url ?? null)
       : null
 
+  // PetDex 进入预加载区后保持挂载（命中缓存）；WebM 仅在真正可见时挂载自动播放，滑出即卸载释放解码器
+  React.useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const nearObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearView(true)
+          nearObserver.disconnect()
+        }
+      },
+      { rootMargin: "200px" },
+    )
+    nearObserver.observe(el)
+    if (!isWebm) return () => nearObserver.disconnect()
+    const viewObserver = new IntersectionObserver((entries) => {
+      setInView(entries.some((e) => e.isIntersecting))
+    })
+    viewObserver.observe(el)
+    return () => {
+      nearObserver.disconnect()
+      viewObserver.disconnect()
+    }
+  }, [isWebm])
+
+  const shouldPlayWebm = isWebm && inView && webmIdleUrl !== null
   React.useEffect(() => {
     const video = videoRef.current
-    if (!video || !isWebm || !webmIdleUrl) return
-    if (inView) {
-      void video.play().catch((err) => {
-        console.warn("[characters] 卡片视频播放失败:", err)
-      })
-    } else {
+    if (!shouldPlayWebm || !video) return
+    return () => {
       video.pause()
+      video.removeAttribute("src")
+      video.load()
     }
-  }, [inView, isWebm, webmIdleUrl])
+  }, [shouldPlayWebm])
 
   // 预览解码走 tomo-res 协议；两个调用方必须用同一 decodeWidth 才能共用一个缓存键
   const sheetUrl = !isWebm && nearView ? character.petSheetUrl : null
@@ -201,14 +210,15 @@ export function CharacterCard({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* 未进入视口前不挂载：挂载即触发图集/视频请求 */}
+          {/* 未进入视口前不挂载；WebM 在视口内自动播放，滑出视口卸载释放解码器 */}
           {nearView && (
             isWebm ? (
-              webmIdleUrl ? (
+              shouldPlayWebm && webmIdleUrl ? (
                 <video
                   ref={videoRef}
                   src={webmIdleUrl}
                   poster={webmCoverUrl ?? undefined}
+                  autoPlay
                   muted
                   loop
                   playsInline
@@ -218,6 +228,8 @@ export function CharacterCard({
                 <img
                   src={webmCoverUrl ?? undefined}
                   alt={character.name}
+                  loading="lazy"
+                  decoding="async"
                   className="mb-2 h-28 w-[103px] object-contain"
                 />
               )
@@ -347,4 +359,4 @@ export function CharacterCard({
       </ContextMenuContent>
     </ContextMenu>
   )
-}
+})

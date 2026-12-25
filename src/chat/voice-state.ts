@@ -63,10 +63,19 @@ export function useVoiceState(sessionId: number) {
   const [state, setState] = React.useState<VoiceUiState>(() =>
     loadVoiceState(sessionId),
   )
+  const persistedRef = React.useRef(state)
 
   React.useEffect(() => {
+    if (state === persistedRef.current) return
+    persistedRef.current = state
     saveVoiceState(sessionId, state)
   }, [sessionId, state])
+
+  const playedSet = React.useMemo(() => new Set(state.played), [state.played])
+  const expandedSet = React.useMemo(
+    () => new Set(state.expanded),
+    [state.expanded],
+  )
 
   const markPlayed = React.useCallback((key: string) => {
     setState((prev) =>
@@ -87,12 +96,12 @@ export function useVoiceState(sessionId: number) {
   }, [])
 
   const isPlayed = React.useCallback(
-    (key: string) => state.played.includes(key),
-    [state.played],
+    (key: string) => playedSet.has(key),
+    [playedSet],
   )
   const isExpanded = React.useCallback(
-    (key: string) => state.expanded.includes(key),
-    [state.expanded],
+    (key: string) => expandedSet.has(key),
+    [expandedSet],
   )
 
   return { isPlayed, isExpanded, markPlayed, expand }

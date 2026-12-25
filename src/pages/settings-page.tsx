@@ -61,7 +61,7 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { backend, toastError } from "@/lib/backend"
 import { navButtonClass } from "@/lib/nav-button"
-import { useCurrentAgent } from "@/lib/tomo-store"
+import { useCurrentAgent, useTomoStore } from "@/lib/tomo-store"
 import { useUpdateStore } from "@/lib/update-store"
 import { useChangelog } from "@/lib/use-changelog"
 import { AGENT_META } from "@/lib/types"
@@ -147,28 +147,12 @@ export function SettingsPage({
   initialSection?: SettingsSectionKey
 }) {
   /**
-   * 整份设置视图在这里持有，各分区共用。
-   *
-   * **必须订阅主进程的推送**：托盘是设置页之外的第二个入口，它改静音时
-   * 这里是开着的——不订阅就会显示旧值，用户看到"设置页说没静音，可它就是不出声"。
+   * 整份设置视图直接复用全局 store 缓存（App 启动已 hydrate 并单点订阅 onSettingsChanged），
+   * 切进设置页不再重复拉取。
    */
-  const [settings, setSettings] = React.useState<SettingsView | null>(null)
+  const settings = useTomoStore((s) => s.settings)
+  const setSettings = useTomoStore((s) => s.setSettings)
   const [section, setSection] = React.useState<SettingsSectionKey>(initialSection)
-
-  React.useEffect(() => {
-    let cancelled = false
-    void backend()
-      .getSettingsView()
-      .then((v) => {
-        if (!cancelled) setSettings(v)
-      })
-      .catch(toastError("加载设置"))
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  React.useEffect(() => backend().onSettingsChanged(setSettings), [])
 
   return (
     <div className="flex h-full bg-background text-foreground">
@@ -363,12 +347,19 @@ function VoiceSection({
   settings: SettingsView | null
   onSettings: (v: SettingsView) => void
 }) {
+  const [draftVolume, setDraftVolume] = React.useState<number | null>(null)
+  const [draftDebounce, setDraftDebounce] = React.useState<number | null>(null)
+  const [draftCooldown, setDraftCooldown] = React.useState<number | null>(null)
+
   if (!settings) return null
   const guard = settings.guard
+  const volumePercent = draftVolume ?? Math.round(guard.volume * 100)
+  const debounceSec = draftDebounce ?? guard.debounceSec
+  const cooldownSec = draftCooldown ?? guard.cooldownSec
 
   // setGuard 只回守卫那一块，视图的其余部分原样保留
   const setGuard = (patch: Partial<GuardSettings>) =>
-    void backend()
+    backend()
       .setGuard(patch)
       .then((g) => onSettings({ ...settings, guard: g }))
       .catch(toastError("保存设置"))
@@ -385,7 +376,7 @@ function VoiceSection({
         <Checkbox
           checked={!guard.muted}
           aria-label="开启事件语音"
-          onCheckedChange={(checked) => setGuard({ muted: checked !== true })}
+          onCheckedChange={(checked) => void setGuard({ muted: checked !== true })}
         />
       </SettingsRow>
 
@@ -393,17 +384,21 @@ function VoiceSection({
         <>
           <SettingsRow title="语音音量">
             <span className="w-12 text-right text-sm text-muted-foreground tabular-nums">
-              {Math.round(guard.volume * 100)}%
+              {volumePercent}%
             </span>
             <div className="w-36">
               <Slider
                 min={0}
                 max={100}
                 step={1}
-                value={[Math.round(guard.volume * 100)]}
-                onValueChange={(v) =>
-                  setGuard({ volume: sliderValue(v) / 100 })
-                }
+                value={[volumePercent]}
+                onValueChange={(v) => setDraftVolume(sliderValue(v))}
+                onValueCommitted={(v) => {
+                  const next = sliderValue(v)
+                  void setGuard({ volume: next / 100 }).finally(() =>
+                    setDraftVolume(null)
+                  )
+                }}
               />
             </div>
           </SettingsRow>
@@ -413,15 +408,21 @@ function VoiceSection({
             description="同一事件在窗口内重复触发时，只播放第一次。"
           >
             <span className="w-12 text-right text-sm text-muted-foreground tabular-nums">
-              {guard.debounceSec} 秒
+              {debounceSec} 秒
             </span>
             <div className="w-36">
               <Slider
                 min={1}
                 max={30}
                 step={1}
-                value={[guard.debounceSec]}
-                onValueChange={(v) => setGuard({ debounceSec: sliderValue(v) })}
+                value={[debounceSec]}
+                onValueChange={(v) => setDraftDebounce(sliderValue(v))}
+                onValueCommitted={(v) => {
+                  const next = sliderValue(v)
+                  void setGuard({ debounceSec: next }).finally(() =>
+                    setDraftDebounce(null)
+                  )
+                }}
               />
             </div>
           </SettingsRow>
@@ -431,15 +432,21 @@ function VoiceSection({
             description="两次出声之间的最小间隔：间隔内的其他事件会直接丢弃；0 秒 = 不限制。"
           >
             <span className="w-12 text-right text-sm text-muted-foreground tabular-nums">
-              {guard.cooldownSec === 0 ? "不限" : `${guard.cooldownSec} 秒`}
+              {cooldownSec === 0 ? "不限" : `${cooldownSec} 秒`}
             </span>
             <div className="w-36">
               <Slider
                 min={0}
                 max={60}
                 step={1}
-                value={[guard.cooldownSec]}
-                onValueChange={(v) => setGuard({ cooldownSec: sliderValue(v) })}
+                value={[cooldownSec]}
+                onValueChange={(v) => setDraftCooldown(sliderValue(v))}
+                onValueCommitted={(v) => {
+                  const next = sliderValue(v)
+                  void setGuard({ cooldownSec: next }).finally(() =>
+                    setDraftCooldown(null)
+                  )
+                }}
               />
             </div>
           </SettingsRow>
@@ -486,13 +493,41 @@ function PetSection({
       .then(onSettings)
       .catch(toastError("保存设置"))
 
+  const [draftScale, setDraftScale] = React.useState<number | null>(null)
+  const scaleTimerRef = React.useRef<number | null>(null)
+  React.useEffect(
+    () => () => {
+      if (scaleTimerRef.current !== null) window.clearTimeout(scaleTimerRef.current)
+    },
+    []
+  )
+
   const status = petStatusText(settings, view)
 
   const setPetScale = (scale: number) =>
-    void backend()
+    backend()
       .setPetScale(scale)
       .then(onSettings)
       .catch(toastError("保存宠物大小"))
+
+  const previewPetScale = (scale: number) => {
+    setDraftScale(scale)
+    if (scaleTimerRef.current !== null) return
+    scaleTimerRef.current = window.setTimeout(() => {
+      scaleTimerRef.current = null
+      void setPetScale(scale)
+    }, 100)
+  }
+
+  const commitPetScale = (scale: number) => {
+    if (scaleTimerRef.current !== null) {
+      window.clearTimeout(scaleTimerRef.current)
+      scaleTimerRef.current = null
+    }
+    void setPetScale(scale).finally(() => setDraftScale(null))
+  }
+
+  const displayedScale = draftScale ?? settings?.petScale ?? DEFAULT_PET_SCALE
 
   return (
     <SettingsSection title="桌面宠物">
@@ -526,7 +561,7 @@ function PetSection({
             description="调整桌面上宠物的展示大小，立即生效。"
           >
             <span className="w-12 text-right text-sm text-muted-foreground tabular-nums">
-              {settings.petScale}%
+              {displayedScale}%
             </span>
             <div className="w-36">
               <Slider
@@ -534,15 +569,16 @@ function PetSection({
                 min={PET_SCALE_MIN}
                 max={PET_SCALE_MAX}
                 step={PET_SCALE_STEP}
-                value={[settings.petScale]}
-                onValueChange={(v) => setPetScale(sliderValue(v))}
+                value={[displayedScale]}
+                onValueChange={(v) => previewPetScale(sliderValue(v))}
+                onValueCommitted={(v) => commitPetScale(sliderValue(v))}
               />
             </div>
             <Button
               variant="ghost"
               size="sm"
-              disabled={settings.petScale === DEFAULT_PET_SCALE}
-              onClick={() => setPetScale(DEFAULT_PET_SCALE)}
+              disabled={displayedScale === DEFAULT_PET_SCALE}
+              onClick={() => commitPetScale(DEFAULT_PET_SCALE)}
             >
               恢复默认
             </Button>

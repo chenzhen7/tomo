@@ -6,6 +6,7 @@ import {
   sheetGeometryError,
   type SheetGeometry,
 } from "@/shared/pet"
+import { probeImageDimensions } from "@/shared/webm-probe"
 
 /**
  * 解码好的图集：源图 + 源图像素尺寸 + 帧几何（每行几帧是规范表的事，见 `PET_STATE_FRAME_MS`）。
@@ -30,11 +31,128 @@ export interface LoadedSheet {
  */
 export type SheetKind = "sheet" | "preview"
 
+/** 图集缓存字节预算上限（按 RGBA 像素字节计），超出时按 LRU 淘汰引用归零的条目 */
+export const SHEET_CACHE_MAX_BYTES = 160 * 1024 * 1024
+/** 头像缩略图缓存条目上限（单帧 96×104×4 ≈ 40 KB，200 条约 8 MB） */
+export const AVATAR_CACHE_MAX_ITEMS = 200
+
+interface SheetCacheEntry {
+  key: string
+  task: Promise<LoadedSheet>
+  bytes: number
+  refCount: number
+  loaded: LoadedSheet | null
+  evicted: boolean
+}
+
+export interface SheetHandle {
+  promise: Promise<LoadedSheet>
+  release: () => void
+}
+
 /**
- * 图集解码缓存：同一 URL 只加载/解码一次。
- * 同一只宠物在一屏里会出现多次（角色卡片 + 详情页宠物栏），没有缓存就是重复解码。
+ * 图集解码缓存：按字节预算做带引用计数的 LRU 淘汰。
+ * 同一只宠物在一屏里会出现多次（角色卡片 + 详情页宠物栏），没有缓存就是重复解码；
+ * 没有上限与 `ImageBitmap.close()` 则会在浏览大量角色后持续泄漏数百 MB 内存。
+ * Map 保持插入序：命中时删再插，头部即最久未使用（LRU）。
  */
-const cache = new Map<string, Promise<LoadedSheet>>()
+const cache = new Map<string, SheetCacheEntry>()
+let totalSheetBytes = 0
+
+function sheetBytes(sheet: LoadedSheet): number {
+  return Math.max(0, sheet.width * sheet.height * 4)
+}
+
+function disposeSheetImage(image: HTMLImageElement | ImageBitmap): void {
+  if (typeof ImageBitmap !== "undefined" && image instanceof ImageBitmap) {
+    image.close()
+  } else if (typeof HTMLImageElement !== "undefined" && image instanceof HTMLImageElement) {
+    image.src = ""
+  } else if (
+    image &&
+    typeof image === "object" &&
+    "close" in image &&
+    typeof (image as { close?: unknown }).close === "function"
+  ) {
+    ;(image as { close: () => void }).close()
+  }
+}
+
+function touchSheetEntry(entry: SheetCacheEntry): void {
+  if (cache.get(entry.key) !== entry) return
+  cache.delete(entry.key)
+  cache.set(entry.key, entry)
+}
+
+function evictUnusedSheets(): void {
+  if (totalSheetBytes <= SHEET_CACHE_MAX_BYTES) return
+  for (const [key, entry] of cache) {
+    if (totalSheetBytes <= SHEET_CACHE_MAX_BYTES) break
+    if (entry.refCount > 0 || entry.loaded === null) continue
+    cache.delete(key)
+    entry.evicted = true
+    totalSheetBytes -= entry.bytes
+    disposeSheetImage(entry.loaded.image)
+  }
+}
+
+function findSheetEntry(
+  url: string,
+  kind: SheetKind,
+  pixelAccess: boolean,
+  decodeWidth?: number,
+): SheetCacheEntry | undefined {
+  const key = sheetCacheKey(url, kind, pixelAccess, decodeWidth)
+  const cached = cache.get(key)
+  if (cached) return cached
+  // 纯显示可以复用 CORS 版本（同一份图，只是请求模式更严）——否则角色列表页先解码过的
+  // 图集，进详情页又要按非 CORS 再解一遍。反向不行：CORS 调用方拿到被污染的位图会炸。
+  if (!pixelAccess) {
+    return cache.get(sheetCacheKey(url, kind, true, decodeWidth))
+  }
+  return undefined
+}
+
+function ensureSheetEntry(
+  url: string,
+  kind: SheetKind,
+  opts: LoadPetSheetOptions,
+): SheetCacheEntry {
+  const pixelAccess = opts.pixelAccess === true
+  const existing = findSheetEntry(url, kind, pixelAccess, opts.decodeWidth)
+  if (existing) {
+    touchSheetEntry(existing)
+    return existing
+  }
+  const key = sheetCacheKey(url, kind, pixelAccess, opts.decodeWidth)
+  const entry: SheetCacheEntry = {
+    key,
+    task: Promise.resolve(null as unknown as LoadedSheet),
+    bytes: 0,
+    refCount: 0,
+    loaded: null,
+    evicted: false,
+  }
+  entry.task = decode(url, kind, opts)
+    .then((sheet) => {
+      entry.loaded = sheet
+      entry.bytes = sheetBytes(sheet)
+      if (cache.get(key) === entry) {
+        totalSheetBytes += entry.bytes
+        evictUnusedSheets()
+      } else {
+        disposeSheetImage(sheet.image)
+      }
+      return sheet
+    })
+    .catch((err: unknown) => {
+      // 失败不进缓存：用户换掉坏图集后同一个 URL 还要能重新加载
+      if (cache.get(key) === entry) cache.delete(key)
+      throw err
+    })
+  cache.set(key, entry)
+  return entry
+}
 
 /**
  * 缓存键：形状、像素访问模式与解码宽度**都得进键**，三者都会改变解出来的东西。
@@ -76,6 +194,29 @@ export interface LoadPetSheetOptions {
 }
 
 /**
+ * 加载并校验图集（带引用计数句柄）。调用方在卸载或替换时调用 `release()`，
+ * 以便 LRU 在超出字节预算时回收位图并调用 `ImageBitmap.close()`。
+ */
+export function acquirePetSheet(
+  url: string,
+  kind: SheetKind = "sheet",
+  opts: LoadPetSheetOptions = {},
+): SheetHandle {
+  const entry = ensureSheetEntry(url, kind, opts)
+  entry.refCount += 1
+  let released = false
+  return {
+    promise: entry.task,
+    release: () => {
+      if (released) return
+      released = true
+      entry.refCount = Math.max(0, entry.refCount - 1)
+      if (!entry.evicted) evictUnusedSheets()
+    },
+  }
+}
+
+/**
  * 加载并校验图集。几何不合规（列数 / 帧比 192:208 / 行数）直接抛错——
  * 管理界面里这个错误由调用方渲染成可见的坏图状态，不做静默兜底。
  */
@@ -84,25 +225,7 @@ export function loadPetSheet(
   kind: SheetKind = "sheet",
   opts: LoadPetSheetOptions = {},
 ): Promise<LoadedSheet> {
-  const pixelAccess = opts.pixelAccess === true
-  const key = sheetCacheKey(url, kind, pixelAccess, opts.decodeWidth)
-  const cached = cache.get(key)
-  if (cached) return cached
-  // 纯显示可以复用 CORS 版本（同一份图，只是请求模式更严）——否则角色列表页先解码过的
-  // 图集，进详情页又要按非 CORS 再解一遍。反向不行：CORS 调用方拿到被污染的位图会炸。
-  if (!pixelAccess) {
-    const corsCached = cache.get(
-      sheetCacheKey(url, kind, true, opts.decodeWidth),
-    )
-    if (corsCached) return corsCached
-  }
-  const task = decode(url, kind, opts).catch((err: unknown) => {
-    // 失败不进缓存：用户换掉坏图集后同一个 URL 还要能重新加载
-    cache.delete(key)
-    throw err
-  })
-  cache.set(key, task)
-  return task
+  return ensureSheetEntry(url, kind, opts).task
 }
 
 async function decode(
@@ -149,6 +272,17 @@ async function decodeFull(
   return { image, width: image.naturalWidth, height: image.naturalHeight }
 }
 
+async function tryProbeNaturalWidth(blob: Blob, url: string): Promise<number | null> {
+  if (typeof blob.slice !== "function") return null
+  try {
+    const header = new Uint8Array(await blob.slice(0, 32).arrayBuffer())
+    return probeImageDimensions(header, url).width
+  } catch {
+    // 非 PNG/WebP 或头部信息不足：交由后续 createImageBitmap 负责真正解码与报错
+    return null
+  }
+}
+
 async function decodeScaled(
   url: string,
   width: number,
@@ -158,9 +292,14 @@ async function decodeScaled(
     throw new Error(`宠物图集加载失败（HTTP ${response.status}）：${url}`)
   }
   const blob = await response.blob()
+  // 已知原图不比目标宽时跳过 resizeWidth，避免把小图集放大解码白占内存
+  const naturalWidth = await tryProbeNaturalWidth(blob, url)
+  const shouldResize = naturalWidth === null || naturalWidth > width
   // 只给 resizeWidth：高度按原比例算出来，几何比不变，缩完仍过得了几何校验
   const image = await decodeOrThrow(() =>
-    createImageBitmap(blob, { resizeWidth: width, resizeQuality: "high" }),
+    shouldResize
+      ? createImageBitmap(blob, { resizeWidth: width, resizeQuality: "high" })
+      : createImageBitmap(blob),
   )
   return { image, width: image.width, height: image.height }
 }
@@ -183,12 +322,69 @@ async function decodeOrThrow<T>(run: () => Promise<T>): Promise<T> {
 /** 头像位图的帧宽（px）：侧边栏最大显示 32 CSS px，留到 3x DPR 仍有余量 */
 const AVATAR_FRAME_PX = 96
 
+interface AvatarCacheEntry {
+  url: string
+  task: Promise<ImageBitmap>
+  refCount: number
+  loaded: ImageBitmap | null
+  evicted: boolean
+}
+
+export interface AvatarHandle {
+  promise: Promise<ImageBitmap>
+  release: () => void
+}
+
 /**
  * 头像缩略图缓存：整张图集可能 25.9MP（解码后约 100MB），侧边栏一屏十几行同时解码
  * 会让首次进入聊天卡住好几秒。这里按「一帧 96px」缩放解码，只留 idle 首帧的小位图；
- * 缓存后滚动、搜索、重开侧边栏都不再碰整图。
+ * 超出条目上限时按 LRU 淘汰未引用项并调用 `close()`。
  */
-const avatarCache = new Map<string, Promise<ImageBitmap>>()
+const avatarCache = new Map<string, AvatarCacheEntry>()
+
+function evictUnusedAvatars(): void {
+  if (avatarCache.size <= AVATAR_CACHE_MAX_ITEMS) return
+  for (const [url, entry] of avatarCache) {
+    if (avatarCache.size <= AVATAR_CACHE_MAX_ITEMS) break
+    if (entry.refCount > 0 || entry.loaded === null) continue
+    avatarCache.delete(url)
+    entry.evicted = true
+    entry.loaded.close()
+  }
+}
+
+function ensureAvatarEntry(url: string): AvatarCacheEntry {
+  const existing = avatarCache.get(url)
+  if (existing) {
+    avatarCache.delete(url)
+    avatarCache.set(url, existing)
+    return existing
+  }
+  const entry: AvatarCacheEntry = {
+    url,
+    task: Promise.resolve(null as unknown as ImageBitmap),
+    refCount: 0,
+    loaded: null,
+    evicted: false,
+  }
+  entry.task = withAvatarSlot(() => decodeAvatar(url))
+    .then((bitmap) => {
+      entry.loaded = bitmap
+      if (avatarCache.get(url) === entry) {
+        evictUnusedAvatars()
+      } else {
+        bitmap.close()
+      }
+      return bitmap
+    })
+    .catch((err: unknown) => {
+      // 失败不进缓存：换掉坏图集后同一个 URL 还要能重新加载
+      if (avatarCache.get(url) === entry) avatarCache.delete(url)
+      throw err
+    })
+  avatarCache.set(url, entry)
+  return entry
+}
 
 /**
  * 同时解码的头像数。即使浏览器在解码阶段就按目标尺寸出图，十几张一起上也会把
@@ -211,16 +407,23 @@ async function withAvatarSlot<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+export function acquirePetAvatar(url: string): AvatarHandle {
+  const entry = ensureAvatarEntry(url)
+  entry.refCount += 1
+  let released = false
+  return {
+    promise: entry.task,
+    release: () => {
+      if (released) return
+      released = true
+      entry.refCount = Math.max(0, entry.refCount - 1)
+      if (!entry.evicted) evictUnusedAvatars()
+    },
+  }
+}
+
 export function loadPetAvatar(url: string): Promise<ImageBitmap> {
-  const cached = avatarCache.get(url)
-  if (cached) return cached
-  const task = withAvatarSlot(() => decodeAvatar(url)).catch((err: unknown) => {
-    // 失败不进缓存：换掉坏图集后同一个 URL 还要能重新加载
-    avatarCache.delete(url)
-    throw err
-  })
-  avatarCache.set(url, task)
-  return task
+  return ensureAvatarEntry(url).task
 }
 
 async function decodeAvatar(url: string): Promise<ImageBitmap> {

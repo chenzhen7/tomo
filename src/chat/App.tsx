@@ -53,7 +53,7 @@ import type { ThinkingLevel } from "@/shared/providers"
 import { CallSetupDialog } from "./call-setup-dialog"
 import { ChatMenu } from "./chat-menu"
 import { CharacterAvatar } from "./character-avatar"
-import { Composer } from "./composer"
+import { Composer, type ComposerHandle } from "./composer"
 import { EmptyHero } from "./empty-hero"
 import { MemoryPanel } from "./memory-panel"
 import { MessageList } from "./message-list"
@@ -87,7 +87,6 @@ export function App() {
     null,
   )
   const [loadingMessages, setLoadingMessages] = React.useState(false)
-  const [input, setInput] = React.useState("")
   const [inspectorOpen, setInspectorOpen] = React.useState(false)
   const [inspectedId, setInspectedId] = React.useState<number | null>(null)
   /**
@@ -197,12 +196,17 @@ export function App() {
   const applyStreamEventRef = React.useRef<
     ((event: ChatStreamPush) => void) | null
   >(null)
-  /** 切换会话前的草稿；按会话保存，发送成功才清空 */
+  /** 切换会话前的草稿；按会话保存，发送成功才清空（只写 ref，不触发整页重渲染） */
   const draftsRef = React.useRef(new Map<number, string>())
-  const inputRef = React.useRef("")
-  React.useEffect(() => {
-    inputRef.current = input
-  }, [input])
+  const composerRef = React.useRef<ComposerHandle | null>(null)
+  const loadDraft = React.useCallback(
+    (sessionId: number) => draftsRef.current.get(sessionId) ?? "",
+    [],
+  )
+  const handleDraftChange = React.useCallback((value: string) => {
+    const sessionId = selectedRef.current
+    if (sessionId !== null) draftsRef.current.set(sessionId, value)
+  }, [])
   React.useEffect(() => {
     bootstrapRef.current = bootstrap
   }, [bootstrap])
@@ -245,14 +249,15 @@ export function App() {
     }
   }, [])
 
-  // 没点名某条时展示最后一份生成快照；切会话会清空 inspectedId
-  const inspectedMessage = React.useMemo(
-    () =>
+  // 没点名某条时展示最后一份生成快照；检查器关闭时跳过扫描，切会话会清空 inspectedId
+  const inspectedMessage = React.useMemo(() => {
+    if (!inspectorOpen) return null
+    return (
       messages.find((message) => message.id === inspectedId) ??
       [...messages].reverse().find((message) => message.generation) ??
-      null,
-    [messages, inspectedId],
-  )
+      null
+    )
+  }, [inspectorOpen, messages, inspectedId])
   const inspectedMessageId = inspectedMessage?.id ?? null
   const inspectedGeneration = inspectedMessage?.generation
   const inspectedPromptKey =
@@ -704,10 +709,11 @@ export function App() {
     messagesRef.current = []
     setMessages([])
     setEmotion(null)
+    setEmotionChanges([])
     setContextUsage(null)
     setActiveRequest(null)
     setLoadingMessages(false)
-    setInput("")
+    composerRef.current?.setValue("")
   }, [resetReveals, setActiveRequest])
 
   const loadAffinity = React.useCallback((characterId: number) => {
@@ -741,10 +747,6 @@ export function App() {
       const sessionId = typeof target === "number" ? target : target.id
       const known = typeof target === "number" ? null : target
       const sameSession = selectedRef.current === sessionId
-      // 切走前把当前输入挂到旧会话；同一会话重开则保留正在输入的草稿
-      if (!sameSession && selectedRef.current !== null) {
-        draftsRef.current.set(selectedRef.current, inputRef.current)
-      }
       if (known) setViewed(known.characterId)
       resetReveals()
       selectedRef.current = sessionId
@@ -758,7 +760,8 @@ export function App() {
       emotionRef.current = null
       setActiveRequest(null)
       if (!sameSession) {
-        setInput(draftsRef.current.get(sessionId) ?? "")
+        setEmotionChanges([])
+        composerRef.current?.setValue(draftsRef.current.get(sessionId) ?? "")
         // 新会话的占用还没算出来：先别显示上一个会话的百分比
         setContextUsage(null)
       }
@@ -774,7 +777,9 @@ export function App() {
         emotionRef.current = view.emotion
         applyMessages(view.messages)
         refreshContextUsage()
-        void refreshCharacters()
+        if (known?.unread || view.session.unread) {
+          void refreshCharacters()
+        }
       } catch (err) {
         if (selectedRef.current !== sessionId) return
         fail("加载消息", err)
@@ -811,22 +816,22 @@ export function App() {
    * 拨号：优先用当前会话；角色还没有会话时先建一条（和进入角色同一约定）。
    * 前置检查在控制器里，缺配置返回后弹「去设置」提醒。
    */
-  const startCall = async (
-    character: ChatCharacter,
-    session?: SessionView | null,
-  ) => {
-    if (call.state.status !== "idle") {
-      toast.error("当前已有通话在进行中")
-      return
-    }
-    try {
-      let target = session ?? character.currentSession
-      if (!target) target = await chatBackend().createSession(character.id)
-      await call.start(character, target.id)
-    } catch (err) {
-      toast.error(`拨号失败：${errorText(err)}`)
-    }
-  }
+  const startCall = React.useCallback(
+    async (character: ChatCharacter, session?: SessionView | null) => {
+      if (call.state.status !== "idle") {
+        toast.error("当前已有通话在进行中")
+        return
+      }
+      try {
+        let target = session ?? character.currentSession
+        if (!target) target = await chatBackend().createSession(character.id)
+        await call.start(character, target.id)
+      } catch (err) {
+        toast.error(`拨号失败：${errorText(err)}`)
+      }
+    },
+    [call],
+  )
 
   /** 缺配置提醒里的跳转：语音直接开聊天里的语音设置，其余开管理窗口设置页 */
   const jumpToCallSetting = (item: CallMissing) => {
@@ -1037,19 +1042,22 @@ export function App() {
       void refreshCharacters()
       setActiveRequest(result.requestId)
       // 重答的目标消息可能已在列表里，delta 会先于 IPC 返回值到达；
-      // 仍是流式状态且已收到更长内容时保留它，避免被「刚启动时的空内容」覆盖
+      // 仍是流式状态且已收到更长内容时保留它，避免被「刚启动时的空内容」覆盖。
+      // 用 Map O(N) 查找，且历史未变的消息复用旧引用保住 React.memo。
+      const prevById = new Map(
+        messagesRef.current.map((item) => [item.id, item]),
+      )
       const merged = result.messages.map((message) => {
-        const previous = messagesRef.current.find(
-          (item) => item.id === message.id,
-        )
+        const previous = prevById.get(message.id)
+        if (!previous) return message
         if (
-          previous &&
           previous.status === "streaming" &&
           message.status === "streaming" &&
           previous.content.length > message.content.length
         ) {
           return { ...message, content: previous.content }
         }
+        if (isSameHistoricalMessage(previous, message)) return previous
         return message
       })
       applyMessages(merged)
@@ -1057,34 +1065,41 @@ export function App() {
     [applyMessages, refreshCharacters, resetReveals, setActiveRequest],
   )
 
-  const handleNewSession = async (characterId: number) => {
-    try {
-      const session = await chatBackend().createSession(characterId)
-      await openSession(session)
-    } catch (err) {
-      fail("新建会话", err)
-    }
-  }
+  const handleNewSession = React.useCallback(
+    async (characterId: number) => {
+      try {
+        const session = await chatBackend().createSession(characterId)
+        await openSession(session)
+      } catch (err) {
+        fail("新建会话", err)
+      }
+    },
+    [fail, openSession],
+  )
 
-  const handleSend = async () => {
-    const sessionId = selectedRef.current
-    const text = input.trim()
-    if (sessionId === null || !text) return
-    // 揭示期间发送：先把还没出现的气泡全部放出来，别让旧回合拖住新回合
-    flushReveals()
-    setInput("")
-    draftsRef.current.delete(sessionId)
-    try {
-      const result = await chatBackend().sendMessage(sessionId, text)
-      applyRunResult(result)
-    } catch (err) {
-      // 失败把原文放回去，别让用户重打
-      setInput(text)
-      fail("发送消息", err)
-    }
-  }
+  const handleSend = React.useCallback(
+    async (text: string) => {
+      const sessionId = selectedRef.current
+      if (sessionId === null || !text) return
+      // 揭示期间发送：先把还没出现的气泡全部放出来，别让旧回合拖住新回合
+      flushReveals()
+      draftsRef.current.delete(sessionId)
+      try {
+        const result = await chatBackend().sendMessage(sessionId, text)
+        applyRunResult(result)
+      } catch (err) {
+        // 失败把原文放回去，别让用户重打
+        if (selectedRef.current === sessionId && !draftsRef.current.get(sessionId)) {
+          draftsRef.current.set(sessionId, text)
+          composerRef.current?.setValue(text)
+        }
+        fail("发送消息", err)
+      }
+    },
+    [applyRunResult, fail, flushReveals],
+  )
 
-  const handleStop = async () => {
+  const handleStop = React.useCallback(async () => {
     const requestId = activeRequestRef.current
     if (!requestId) return
     try {
@@ -1092,7 +1107,7 @@ export function App() {
     } catch (err) {
       fail("停止生成", err)
     }
-  }
+  }, [fail])
 
   const handleRegenerate = React.useCallback(
     (messageId: number) => {
@@ -1195,11 +1210,11 @@ export function App() {
     }
   }
 
-  const openSettings = () => {
+  const openSettings = React.useCallback(() => {
     void chatBackend()
       .openSettings()
       .catch((err: unknown) => fail("打开设置", err))
-  }
+  }, [fail])
 
   // 侧边栏搜索取数：稳定引用，避免每次渲染都重置搜索防抖
   const searchForSidebar = React.useCallback(
@@ -1207,19 +1222,97 @@ export function App() {
     [],
   )
 
-  const useModel = (modelId: string) => {
-    void chatBackend()
-      .useChatModel(modelId)
-      .then(applyBootstrap)
-      .catch((err: unknown) => fail("切换模型", err))
-  }
+  const handleSelectCharacter = React.useCallback(
+    (character: ChatCharacter) => void enterCharacter(character),
+    [enterCharacter],
+  )
+  const handleSelectNewSession = React.useCallback(
+    (characterId: number) => void handleNewSession(characterId),
+    [handleNewSession],
+  )
+  const handleSelectSession = React.useCallback(
+    (session: SessionView) => void openSession(session),
+    [openSession],
+  )
+  const handleCallCharacter = React.useCallback(
+    (character: ChatCharacter) => void startCall(character),
+    [startCall],
+  )
+  const handleSendMessage = React.useCallback(
+    (text: string) => void handleSend(text),
+    [handleSend],
+  )
+  const handleStopGeneration = React.useCallback(
+    () => void handleStop(),
+    [handleStop],
+  )
+  const handleCloseInspector = React.useCallback(
+    () => setInspectorOpen(false),
+    [],
+  )
 
-  const handleThinkingChange = (enabled: boolean, level: ThinkingLevel | null) => {
-    void chatBackend()
-      .setThinking(enabled, level)
-      .then(applyBootstrap)
-      .catch((err: unknown) => fail("修改思考设置", err))
-  }
+  const useModel = React.useCallback(
+    (modelId: string) => {
+      void chatBackend()
+        .useChatModel(modelId)
+        .then(applyBootstrap)
+        .catch((err: unknown) => fail("切换模型", err))
+    },
+    [applyBootstrap, fail],
+  )
+
+  const handleThinkingChange = React.useCallback(
+    (enabled: boolean, level: ThinkingLevel | null) => {
+      void chatBackend()
+        .setThinking(enabled, level)
+        .then(applyBootstrap)
+        .catch((err: unknown) => fail("修改思考设置", err))
+    },
+    [applyBootstrap, fail],
+  )
+
+  const viewedCharacterId = viewedCharacter?.id ?? null
+  const messageNotice = React.useMemo(() => {
+    if (
+      memoryNotice === null ||
+      memoryNotice.characterId !== viewedCharacterId ||
+      memoryNotice.sessionId !== selectedId
+    ) {
+      return undefined
+    }
+    return {
+      afterId: memoryNotice.afterMessageId,
+      content: (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 text-[11.5px] text-muted-foreground"
+        >
+          <HugeiconsIcon
+            icon={AiBrain01Icon}
+            className="size-3.5 shrink-0"
+          />
+          <span className="min-w-0 truncate">{memoryNotice.summary}</span>
+          {memoryNotice.undoToken && (
+            <button
+              type="button"
+              className="shrink-0 cursor-pointer rounded px-1 text-foreground/80 hover:text-foreground"
+              onClick={undoMemoryNotice}
+            >
+              撤销
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="关闭记忆提示"
+            className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground/70 hover:text-foreground"
+            onClick={() => setMemoryNotice(null)}
+          >
+            <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
+          </button>
+        </div>
+      ),
+    }
+  }, [memoryNotice, viewedCharacterId, selectedId, undoMemoryNotice])
 
   if (loadError) {
     return (
@@ -1263,45 +1356,6 @@ export function App() {
   const deleteMessageCount = deleteMessageTarget
     ? messages.filter((message) => message.seq >= deleteMessageTarget.seq).length
     : 0
-  const noticeVisible =
-    memoryNotice !== null &&
-    memoryNotice.characterId === viewedCharacter?.id &&
-    memoryNotice.sessionId === selectedId
-  const messageNotice =
-    noticeVisible && memoryNotice
-      ? {
-          afterId: memoryNotice.afterMessageId,
-          content: (
-            <div
-              role="status"
-              className="flex items-center justify-center gap-2 text-[11.5px] text-muted-foreground"
-            >
-              <HugeiconsIcon
-                icon={AiBrain01Icon}
-                className="size-3.5 shrink-0"
-              />
-              <span className="min-w-0 truncate">{memoryNotice.summary}</span>
-              {memoryNotice.undoToken && (
-                <button
-                  type="button"
-                  className="shrink-0 cursor-pointer rounded px-1 text-foreground/80 hover:text-foreground"
-                  onClick={undoMemoryNotice}
-                >
-                  撤销
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="关闭记忆提示"
-                className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground/70 hover:text-foreground"
-                onClick={() => setMemoryNotice(null)}
-              >
-                <HugeiconsIcon icon={Cancel01Icon} className="size-3.5" />
-              </button>
-            </div>
-          ),
-        }
-      : undefined
 
   return (
     <div className="flex h-full bg-background text-foreground">
@@ -1309,12 +1363,12 @@ export function App() {
         characters={bootstrap.characters}
         viewedId={viewedId}
         disabled={loadingMessages}
-        onSelectCharacter={(character) => void enterCharacter(character)}
-        onNewSession={(characterId) => void handleNewSession(characterId)}
-        onSelectSession={(session) => void openSession(session)}
+        onSelectCharacter={handleSelectCharacter}
+        onNewSession={handleSelectNewSession}
+        onSelectSession={handleSelectSession}
         onSearch={searchForSidebar}
         onOpenSettings={openSettings}
-        onCallCharacter={(character) => void startCall(character)}
+        onCallCharacter={handleCallCharacter}
       />
 
       <main
@@ -1452,10 +1506,13 @@ export function App() {
 
         {selectedSession && (
           <Composer
-            value={input}
-            onChange={setInput}
-            onSend={() => void handleSend()}
-            onStop={() => void handleStop()}
+            key={selectedSession.id}
+            ref={composerRef}
+            sessionId={selectedSession.id}
+            loadDraft={loadDraft}
+            onDraftChange={handleDraftChange}
+            onSend={handleSendMessage}
+            onStop={handleStopGeneration}
             streaming={busy}
             disabled={loadingMessages}
             hasModel={bootstrap.hasChatModel}
@@ -1506,7 +1563,7 @@ export function App() {
         <PromptInspector
           message={inspectedMessage}
           prompt={inspectedPrompt}
-          onClose={() => setInspectorOpen(false)}
+          onClose={handleCloseInspector}
         />
       )}
 
@@ -1719,6 +1776,42 @@ export function App() {
       <AppToaster />
     </div>
   )
+}
+
+function isSameHistoricalMessage(a: MessageView, b: MessageView): boolean {
+  if (a.status === "streaming" || b.status === "streaming") return false
+  if (
+    a.status !== b.status ||
+    a.seq !== b.seq ||
+    a.content !== b.content ||
+    a.createdAt !== b.createdAt ||
+    a.summaryAnchor !== b.summaryAnchor ||
+    a.call?.durationMs !== b.call?.durationMs ||
+    a.generation?.finishedAt !== b.generation?.finishedAt ||
+    a.segments.length !== b.segments.length
+  ) {
+    return false
+  }
+  for (let i = 0; i < a.segments.length; i += 1) {
+    const sa = a.segments[i]
+    const sb = b.segments[i]
+    if (sa.id !== sb.id || sa.kind !== sb.kind) return false
+    if (sa.kind === "sticker" && sb.kind === "sticker") {
+      if (sa.sticker.id !== sb.sticker.id || sa.sticker.url !== sb.sticker.url) {
+        return false
+      }
+    } else if (sa.kind === "text" && sb.kind === "text") {
+      if (
+        sa.text !== sb.text ||
+        sa.voicePending !== sb.voicePending ||
+        sa.voice?.url !== sb.voice?.url ||
+        sa.voice?.durationMs !== sb.voice?.durationMs
+      ) {
+        return false
+      }
+    }
+  }
+  return true
 }
 
 function EmptyConversation({

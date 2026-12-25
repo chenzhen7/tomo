@@ -442,6 +442,12 @@
           transform: translateY(-2px) rotate(8deg);
         }
       }
+      /* 气泡隐藏时停掉所有无限循环关键帧，避免透明窗口持续唤醒合成器 */
+      #bubble:not(.visible) .bubble-caret,
+      #bubble:not(.visible) .dots i,
+      #bubble:not(.visible) #bubble-mark {
+        animation: none;
+      }
       /* ?debug=1 调试面板：状态切换按钮（宠物窗口 focusable:false 收不到键盘，只能按钮） */
       #debug {
         position: fixed;

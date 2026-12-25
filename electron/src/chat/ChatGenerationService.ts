@@ -39,8 +39,8 @@ import { SegmentSplitter } from "./segment-splitter"
 import { RunVoiceState } from "./tts/RunVoiceState"
 import type { ChatAudioStore } from "./tts/ChatAudioStore"
 import type { VoiceRound } from "./tts/types"
-import { visibleStickerText } from "./sticker-tag"
-import { visibleVoiceText } from "./voice-tag"
+import { StickerTagFilter } from "./sticker-tag"
+import { VoiceTagFilter } from "./voice-tag"
 import type {
   ChatMessage,
   ProviderUsage,
@@ -66,6 +66,8 @@ import {
 } from "./ChatViewFactory"
 
 const PERSIST_DELAY_MS = 400
+/** 流式 delta 批量合并窗口：将 50–150/s 的逐 token IPC 压到 ~30Hz */
+const STREAM_FLUSH_MS = 32
 /** 一次发送最多请求几轮（首轮 + 最多 3 次工具续轮） */
 const MAX_TOOL_ROUNDS = 4
 
@@ -97,6 +99,13 @@ interface ActiveRun {
   text: string
   /** 模型原始输出（含贴纸标记）；单气泡模式据此算可见正文 */
   rawText: string
+  /** 单气泡模式增量过滤器：O(L) 总量，避免逐 token 重扫 */
+  stickerFilter: StickerTagFilter
+  voiceFilter: VoiceTagFilter | null
+  /** 流式 delta 批合并缓冲 */
+  pendingDelta: string
+  pendingReasoningDelta: string
+  flushTimer: ReturnType<typeof setTimeout> | null
   /** 本轮是否多气泡（发送瞬间读取开关；改设置只影响下一轮） */
   multiBubble: boolean
   /** 文本切段 + 贴纸解析；segments/content 都由它产出 */
@@ -270,6 +279,13 @@ export class ChatGenerationService {
       sourceExcerpt: normalizeSourceExcerpt(input.sourceExcerpt),
       text: "",
       rawText: "",
+      stickerFilter: new StickerTagFilter(),
+      voiceFilter: input.voiceRound
+        ? new VoiceTagFilter({ paired: isDramaTtsModel(input.voiceRound.model) })
+        : null,
+      pendingDelta: "",
+      pendingReasoningDelta: "",
+      flushTimer: null,
       multiBubble,
       splitter,
       voice: new RunVoiceState(input.voiceRound, multiBubble),
@@ -362,6 +378,10 @@ export class ChatGenerationService {
     return this.requestBySession.has(sessionId)
   }
 
+  hasActiveRuns(): boolean {
+    return this.runsByRequest.size > 0
+  }
+
   /** 流式期间读取消息用的内存覆盖；终态仍以 DB 为准 */
   streamingOverride(
     sessionId: number,
@@ -435,6 +455,7 @@ export class ChatGenerationService {
   /** 退出：同步保存当前内容并标记 cancelled，再中止网络请求，避免重启后误报失败 */
   shutdown() {
     for (const run of [...this.runsByRequest.values()]) {
+      this.clearFlushTimer(run)
       if (run.persistTimer) {
         clearTimeout(run.persistTimer)
         run.persistTimer = null
@@ -481,6 +502,7 @@ export class ChatGenerationService {
         reasoningJustFinished = durationMs
       }
       if (reasoningJustFinished !== null) {
+        this.flushStream(run)
         this.emit({
           type: "reasoningDone",
           requestId: run.requestId,
@@ -512,34 +534,17 @@ export class ChatGenerationService {
         return
       }
 
-      // 单气泡模式只在结束时统一切段；流式期间继续按增量推正文
+      // 单气泡模式只在结束时统一切段；流式期间用增量过滤器推正文
       run.splitter.push(text)
-      // 贴纸/语音标记（含末尾未完成的前缀）先压住不推给界面；可见正文只增不减
-      const stickerVisible = visibleStickerText(run.rawText)
-      const nextVisible = run.voice.config
-        ? visibleVoiceText(stickerVisible, {
-            paired: isDramaTtsModel(run.voice.config.model),
-          })
-        : stickerVisible
-      if (nextVisible.startsWith(run.text)) {
-        const delta = nextVisible.slice(run.text.length)
-        run.text = nextVisible
-        if (delta) {
-          this.emit({
-            type: "delta",
-            requestId: run.requestId,
-            sessionId: run.sessionId,
-            messageId: run.messageId,
-            text: delta,
-          })
-          this.schedulePersist(run)
-        }
-      } else {
-        // 剥标记只会让「已展示正文」保持不变或增长；真退回说明过滤逻辑有洞。
-        console.warn(
-          `[chat] 可见正文不是前缀式增长（request=${run.requestId}）`,
-        )
-        run.text = nextVisible
+      const stickerDelta = run.stickerFilter.push(text)
+      const delta = run.voiceFilter
+        ? run.voiceFilter.push(stickerDelta)
+        : stickerDelta
+      if (delta) {
+        run.text += delta
+        run.pendingDelta += delta
+        this.scheduleFlush(run)
+        this.schedulePersist(run)
       }
     }
 
@@ -550,13 +555,8 @@ export class ChatGenerationService {
       }
       run.thinkingRequested = true
       run.reasoning += text
-      this.emit({
-        type: "reasoningDelta",
-        requestId: run.requestId,
-        sessionId: run.sessionId,
-        messageId: run.messageId,
-        text,
-      })
+      run.pendingReasoningDelta += text
+      this.scheduleFlush(run)
     }
 
     const outcome = await this.streamRounds(
@@ -576,6 +576,7 @@ export class ChatGenerationService {
 
   /** 定稿：状态判定、思考块、落库、语音入队与终态事件（含摘要/情绪触发） */
   private finalizeGeneration(run: ActiveRun, outcome: StreamOutcome): void {
+    this.flushStream(run)
     const prompt = run.prompt
     const model = run.model
     const { completed, usage, finishReason, firstRoundInput } = outcome
@@ -955,6 +956,47 @@ export class ChatGenerationService {
     }
 
     return { completed, failure, usage, finishReason, firstRoundInput }
+  }
+
+  private scheduleFlush(run: ActiveRun) {
+    if (run.flushTimer) return
+    run.flushTimer = setTimeout(() => {
+      run.flushTimer = null
+      if (!this.runsByRequest.has(run.requestId)) return
+      this.flushStream(run)
+    }, STREAM_FLUSH_MS)
+  }
+
+  private flushStream(run: ActiveRun) {
+    this.clearFlushTimer(run)
+    if (run.pendingReasoningDelta) {
+      const text = run.pendingReasoningDelta
+      run.pendingReasoningDelta = ""
+      this.emit({
+        type: "reasoningDelta",
+        requestId: run.requestId,
+        sessionId: run.sessionId,
+        messageId: run.messageId,
+        text,
+      })
+    }
+    if (run.pendingDelta) {
+      const text = run.pendingDelta
+      run.pendingDelta = ""
+      this.emit({
+        type: "delta",
+        requestId: run.requestId,
+        sessionId: run.sessionId,
+        messageId: run.messageId,
+        text,
+      })
+    }
+  }
+
+  private clearFlushTimer(run: ActiveRun) {
+    if (!run.flushTimer) return
+    clearTimeout(run.flushTimer)
+    run.flushTimer = null
   }
 
   private schedulePersist(run: ActiveRun) {

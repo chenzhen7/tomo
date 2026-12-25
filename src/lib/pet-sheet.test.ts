@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { sheetCacheKey, sheetStateOf, type LoadedSheet } from "./pet-sheet"
+import {
+  acquirePetSheet,
+  sheetCacheKey,
+  sheetStateOf,
+  type LoadedSheet,
+} from "./pet-sheet"
 
 /** 就绪态只看"非 null"，不关心里面装的是什么——造个最小替身即可 */
 const SOME_SHEET = {} as LoadedSheet
@@ -58,5 +63,104 @@ describe("sheetCacheKey", () => {
 
   it("同一组输入恒等——缓存命中全靠它", () => {
     expect(sheetCacheKey(URL, "preview", false)).toBe(sheetCacheKey(URL, "preview", false))
+  })
+})
+
+describe("acquirePetSheet LRU 缓存与引用计数", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubScaledDecode(width: number, height: number) {
+    const bitmaps: Array<{ width: number; height: number; close: ReturnType<typeof vi.fn> }> = []
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        blob: async () => new Blob([]),
+      })),
+    )
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(async () => {
+        const bitmap = { width, height, close: vi.fn() }
+        bitmaps.push(bitmap)
+        return bitmap
+      }),
+    )
+    return bitmaps
+  }
+
+  it("超出字节预算时淘汰引用归零的 LRU 条目并调用 close()", async () => {
+    // 3072 × 3744 × 4 ≈ 46 MB / 张；4 张 ≈ 184 MB > 160 MB 预算
+    const bitmaps = stubScaledDecode(3072, 3744)
+    const h1 = acquirePetSheet("tomo-res://char/1/a.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    const h2 = acquirePetSheet("tomo-res://char/1/b.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    const h3 = acquirePetSheet("tomo-res://char/1/c.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    await Promise.all([h1.promise, h2.promise, h3.promise])
+    // 释放 h1 与 h2，保持 h3 仍在引用；再拉第 4 张时应优先淘汰最早未引用的 h1
+    h1.release()
+    h2.release()
+    // 再次借用并释放 h1 → h1 变 MRU，淘汰目标转为 h2
+    const h1Again = acquirePetSheet("tomo-res://char/1/a.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    await h1Again.promise
+    h1Again.release()
+
+    const h4 = acquirePetSheet("tomo-res://char/1/d.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    await h4.promise
+
+    expect(bitmaps[1].close).toHaveBeenCalledTimes(1)
+    expect(bitmaps[0].close).not.toHaveBeenCalled()
+    expect(bitmaps[2].close).not.toHaveBeenCalled()
+
+    h3.release()
+    h4.release()
+  })
+
+  it("纯显示复用 CORS 条目时，release 正确递减被复用条目的引用计数", async () => {
+    const bitmaps = stubScaledDecode(3072, 3744)
+    const cors = acquirePetSheet("tomo-res://char/2/shared.webp", "sheet", {
+      pixelAccess: true,
+      decodeWidth: 3072,
+    })
+    const plain = acquirePetSheet("tomo-res://char/2/shared.webp", "sheet", {
+      pixelAccess: false,
+      decodeWidth: 3072,
+    })
+    expect(await plain.promise).toBe(await cors.promise)
+    expect(bitmaps).toHaveLength(1)
+
+    cors.release()
+    // plain 仍持有引用：新加载 4 张也不该淘汰被 plain 钉住的条目
+    const others = [1, 2, 3, 4].map((i) =>
+      acquirePetSheet(`tomo-res://char/2/o${i}.webp`, "sheet", {
+        pixelAccess: true,
+        decodeWidth: 3072,
+      }),
+    )
+    await Promise.all(others.map((o) => o.promise))
+    expect(bitmaps[0].close).not.toHaveBeenCalled()
+
+    // plain 释放后引用归零，立即被预算回收
+    plain.release()
+    expect(bitmaps[0].close).toHaveBeenCalledTimes(1)
+
+    for (const o of others) o.release()
   })
 })

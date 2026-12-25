@@ -1,0 +1,8 @@
+/* 仅保留 woff2：Chromium 内核无需回退到体积 877KB 的 woff */
+@font-face {
+  font-family: 'ZCOOL KuaiLe';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/zcool-kuaile/files/zcool-kuaile-chinese-simplified-400-normal.woff2') format('woff2');
+}

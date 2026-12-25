@@ -199,11 +199,12 @@ describe("MakerToolsService", () => {
     fs.appendFileSync(path.join(a.skillDir, "make-character", "SKILL.md"), "x")
     fs.appendFileSync(path.join(b.skillDir, "make-character", "SKILL.md"), "y")
 
-    const origInstall = service.install.bind(service)
+    const origInstallOne = service.installOne.bind(service)
+    const listSpy = vi.spyOn(service, "list")
     const errors: Array<[string, unknown]> = []
-    vi.spyOn(service, "install").mockImplementation((adapters, id) => {
+    vi.spyOn(service, "installOne").mockImplementation((adapters, id) => {
       if (id === "claude-code") throw new Error("locked")
-      return origInstall(adapters, id)
+      origInstallOne(adapters, id)
     })
 
     const ok = service.syncOnAppUpdate(
@@ -215,5 +216,6 @@ describe("MakerToolsService", () => {
     expect(errors).toHaveLength(1)
     expect(errors[0][0]).toBe("claude-code")
     expect(service.statusOf(b.skillDir)).toBe("current")
+    expect(listSpy).not.toHaveBeenCalled()
   })
 })

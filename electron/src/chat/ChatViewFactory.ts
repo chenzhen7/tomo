@@ -81,6 +81,61 @@ export class ChatViewFactory {
     )
   }
 
+  /** 批量投影消息视图：贴纸单次拉取建 Map + 语音按消息目录缓存 readdir */
+  messages(
+    rows: MessageRow[],
+    characterId: number,
+    override?: StreamingMessageOverride,
+  ): MessageView[] {
+    const stickerMap = this.stickers.characterStickerMap
+      ? this.stickers.characterStickerMap(characterId)
+      : null
+    const stickerViewCache = new Map<string, MessageStickerView>()
+    const resolveSticker = (ref: StickerRef): MessageStickerView => {
+      const cached = stickerViewCache.get(ref.id)
+      if (cached) return cached
+      const file = stickerMap
+        ? (stickerMap.get(ref.id) ?? null)
+        : this.stickers.characterSticker(characterId, ref.id)
+      const view: MessageStickerView =
+        !file || !this.stickers.characterFileExists(characterId, file.file)
+          ? { ...ref, url: null }
+          : { ...ref, url: this.stickers.characterUrl(characterId, file.file) }
+      stickerViewCache.set(ref.id, view)
+      return view
+    }
+    const audioExists = this.audio.createExistsChecker()
+    const resolveVoice = (ref: MessageVoice): MessageVoiceView | null => {
+      if (!audioExists(ref.file)) return null
+      return {
+        url: this.audio.url(ref.file),
+        ...(ref.durationMs !== undefined ? { durationMs: ref.durationMs } : {}),
+      }
+    }
+    return rows.map((row) => {
+      if (!override || row.id !== override.messageId) {
+        return toMessageView(row, resolveSticker, resolveVoice)
+      }
+      return toMessageView(
+        {
+          ...row,
+          status: "streaming" as MessageStatus,
+          data: {
+            ...row.data,
+            content: override.content,
+            ...(override.segments.length > 0
+              ? { segments: override.segments }
+              : {}),
+            ...(override.reasoning ? { reasoning: override.reasoning } : {}),
+          },
+        },
+        resolveSticker,
+        resolveVoice,
+        override.voicePending,
+      )
+    })
+  }
+
   previewOf(row: MessageRow | undefined): string {
     return previewText(row)
   }

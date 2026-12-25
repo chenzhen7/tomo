@@ -15,9 +15,16 @@ import {
   type WebmState,
 } from "../../../src/shared/pet"
 import { tomoResUrl } from "../../../src/shared/tomo-res-url"
-import { probeWebm, type WebmProbeResult } from "../../../src/shared/webm-probe"
+import {
+  probeImageDimensions,
+  probeWebm,
+  type WebmProbeResult,
+} from "../../../src/shared/webm-probe"
 import type { CharacterRepository } from "../database/repository/CharacterRepository"
 import { characterDir } from "./characterDir"
+
+const WEBM_HEADER_PROBE_BYTES = 64 * 1024
+const WEBM_PROBE_CACHE_MAX = 200
 
 export interface PetdexBodyFiles {
   kind?: "petdex"
@@ -118,66 +125,80 @@ export class CharacterBodyService {
 
   /**
    * 统一身体描述符（主进程 ↔ 渲染进程 / 宠物窗口共用）。
+   * 单次读取并解析 pet.json，避免 kind() 与描述符构造重复读盘。
    */
   bodyDescriptor(characterId: number): PetBodyDescriptor | null {
-    const k = this.kind(characterId)
-    if (!k) return null
-    if (k === "petdex") {
-      const name = this.sheetName(characterId)
-      if (!name) return null
-      return {
-        kind: "petdex",
-        sheetUrl: this.resUrlWithFingerprint(characterId, name),
-      }
-    }
-
     const dir = this.dirOf(characterId)
-    const raw = this.tryReadJson(path.join(dir, PET_BODY_JSON))
-    if (!raw) return null
-    const parsed = parseWebmPetJson(raw)
-    const coverUrl = this.resUrlWithFingerprint(characterId, parsed.cover)
+    const petJsonPath = path.join(dir, PET_BODY_JSON)
+    if (!fs.existsSync(petJsonPath)) return null
 
-    let meta: { width: number; height: number; codec: string } | null = null
-    const states: Partial<Record<WebmState, WebmClipDescriptor[]>> = {}
-    for (const state of WEBM_ALL_STATES) {
-      const rels = parsed.states[state]
-      if (!rels || rels.length === 0) continue
-      const clips: WebmClipDescriptor[] = []
-      for (const rel of rels) {
+    const raw = this.tryReadJson(petJsonPath)
+    if (raw && isWebmPetJsonObject(raw)) {
+      let parsed: ReturnType<typeof parseWebmPetJson>
+      try {
+        parsed = parseWebmPetJson(raw)
+      } catch {
+        // pet.json 非法或残缺时视为无有效身体，由调用方按无身体处理
+        return null
+      }
+      if (!fs.existsSync(path.join(dir, parsed.cover))) return null
+      const coverUrl = this.resUrlWithFingerprint(characterId, parsed.cover)
+
+      let meta: { width: number; height: number; codec: string } | null = null
+      const states: Partial<Record<WebmState, WebmClipDescriptor[]>> = {}
+      let hasAnyVideo = false
+      for (const state of WEBM_ALL_STATES) {
+        const rels = parsed.states[state]
+        if (!rels || rels.length === 0) continue
+        const clips: WebmClipDescriptor[] = []
+        for (const rel of rels) {
+          const abs = path.join(dir, rel)
+          if (!fs.existsSync(abs)) continue
+          hasAnyVideo = true
+          const probe = this.probeCached(abs)
+          if (!meta) meta = { width: probe.width, height: probe.height, codec: probe.codec }
+          clips.push({
+            url: this.resUrlWithFingerprint(characterId, rel),
+            durationMs: probe.durationMs,
+            width: probe.width,
+            height: probe.height,
+          })
+        }
+        if (clips.length > 0) states[state] = clips
+      }
+
+      const extras: WebmClipDescriptor[] = []
+      for (const rel of parsed.extras) {
         const abs = path.join(dir, rel)
         if (!fs.existsSync(abs)) continue
+        hasAnyVideo = true
         const probe = this.probeCached(abs)
         if (!meta) meta = { width: probe.width, height: probe.height, codec: probe.codec }
-        clips.push({
+        extras.push({
           url: this.resUrlWithFingerprint(characterId, rel),
           durationMs: probe.durationMs,
           width: probe.width,
           height: probe.height,
         })
       }
-      if (clips.length > 0) states[state] = clips
+
+      if (!hasAnyVideo) return null
+      return {
+        kind: "webm",
+        coverUrl,
+        states,
+        extras,
+        meta: meta ?? { width: 0, height: 0, codec: "V_VP9" },
+      }
     }
 
-    const extras: WebmClipDescriptor[] = []
-    for (const rel of parsed.extras) {
-      const abs = path.join(dir, rel)
-      if (!fs.existsSync(abs)) continue
-      const probe = this.probeCached(abs)
-      if (!meta) meta = { width: probe.width, height: probe.height, codec: probe.codec }
-      extras.push({
-        url: this.resUrlWithFingerprint(characterId, rel),
-        durationMs: probe.durationMs,
-        width: probe.width,
-        height: probe.height,
-      })
-    }
-
+    const name = this.sheetName(characterId)
+    if (!name) return null
+    const meta = this.probeImageHeader(path.join(dir, name))
     return {
-      kind: "webm",
-      coverUrl,
-      states,
-      extras,
-      meta: meta ?? { width: 0, height: 0, codec: "V_VP9" },
+      kind: "petdex",
+      sheetUrl: this.resUrlWithFingerprint(characterId, name),
+      ...(meta ? { meta } : {}),
     }
   }
 
@@ -298,14 +319,64 @@ export class CharacterBodyService {
     return `${tomoResUrl(characterId, rel)}?v=${mtimeMs}-${size}`
   }
 
+  private probeImageHeader(absPath: string): { width: number; height: number } | undefined {
+    let fd: number | null = null
+    try {
+      fd = fs.openSync(absPath, "r")
+      const header = new Uint8Array(32)
+      const bytesRead = fs.readSync(fd, header, 0, header.length, 0)
+      return probeImageDimensions(header.subarray(0, bytesRead), path.basename(absPath))
+    } catch {
+      // 文件头无法识别时交由渲染进程解码并报错，不在此阻断描述符构造
+      return undefined
+    } finally {
+      if (fd !== null) fs.closeSync(fd)
+    }
+  }
+
   private probeCached(absPath: string): WebmProbeResult {
     const { mtimeMs, size } = fs.statSync(absPath)
     const key = `${absPath}:${mtimeMs}:${size}`
     const cached = this.probeCache.get(key)
-    if (cached) return cached
-    const probed = probeWebm(new Uint8Array(fs.readFileSync(absPath)))
+    if (cached) {
+      this.probeCache.delete(key)
+      this.probeCache.set(key, cached)
+      return cached
+    }
+    let probed: WebmProbeResult
+    if (size <= WEBM_HEADER_PROBE_BYTES) {
+      probed = probeWebm(new Uint8Array(fs.readFileSync(absPath)))
+    } else {
+      // 优先只读前 64 KB（常规 VP9 WebM 的 Tracks/Info 都在头部），避免整文件读入数 MB
+      const head = this.readFilePrefix(absPath, WEBM_HEADER_PROBE_BYTES)
+      try {
+        probed = probeWebm(head)
+      } catch {
+        // Info/Tracks 若位于文件尾部或跨过 64 KB 边界，再补读完整文件
+        probed = probeWebm(new Uint8Array(fs.readFileSync(absPath)))
+      }
+      if (probed.width === 0 || probed.height === 0 || probed.durationMs === 0) {
+        probed = probeWebm(new Uint8Array(fs.readFileSync(absPath)))
+      }
+    }
+    if (this.probeCache.size >= WEBM_PROBE_CACHE_MAX) {
+      const oldest = this.probeCache.keys().next().value
+      if (oldest !== undefined) this.probeCache.delete(oldest)
+    }
     this.probeCache.set(key, probed)
     return probed
+  }
+
+  private readFilePrefix(absPath: string, maxBytes: number): Uint8Array {
+    let fd: number | null = null
+    try {
+      fd = fs.openSync(absPath, "r")
+      const buf = new Uint8Array(maxBytes)
+      const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0)
+      return buf.subarray(0, bytesRead)
+    } finally {
+      if (fd !== null) fs.closeSync(fd)
+    }
   }
 
   private tryReadJson(filePath: string): unknown | null {

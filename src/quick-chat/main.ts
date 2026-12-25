@@ -20,6 +20,29 @@ const BUSY_PLACEHOLDER = "正在回复上一条…"
 
 let readOnly = false
 let idlePlaceholder = ""
+let lastHeight = 0
+let draftTimer: number | null = null
+
+function sendResize(height: number) {
+  if (height === lastHeight) return
+  lastHeight = height
+  window.tomoQuickChat?.resize(height)
+}
+
+function scheduleDraftSync(value: string) {
+  if (draftTimer !== null) window.clearTimeout(draftTimer)
+  draftTimer = window.setTimeout(() => {
+    draftTimer = null
+    window.tomoQuickChat?.setDraft(value)
+  }, 150)
+}
+
+function flushDraftSync() {
+  if (draftTimer === null) return
+  window.clearTimeout(draftTimer)
+  draftTimer = null
+  window.tomoQuickChat?.setDraft(input.value)
+}
 
 /** 按内容行数把输入框与窗口一起撑到 1–4 行 */
 function fit() {
@@ -34,7 +57,7 @@ function fit() {
   input.style.height = `${lines * QUICK_CHAT_LINE_HEIGHT}px`
   // 多行时发送键贴住最后一行，圆角从胶囊收成卡片
   card.classList.toggle("multiline", lines > 1)
-  window.tomoQuickChat?.resize(quickChatHeightForLines(lines))
+  sendResize(quickChatHeightForLines(lines))
 }
 
 /** 发送键只在有内容且可输入时点亮 */
@@ -57,6 +80,10 @@ function send() {
   const text = input.value.trim()
   // 空内容不关窗：用户可能只是误触 Enter
   if (!text || readOnly) return
+  if (draftTimer !== null) {
+    window.clearTimeout(draftTimer)
+    draftTimer = null
+  }
   window.tomoQuickChat?.send(text)
 }
 
@@ -77,7 +104,7 @@ window.tomoQuickChat?.onState((state) => applyReadOnly(state.readOnly))
 input.addEventListener("input", () => {
   fit()
   syncSend()
-  window.tomoQuickChat?.setDraft(input.value)
+  scheduleDraftSync(input.value)
 })
 
 input.addEventListener("keydown", (e) => {
@@ -85,6 +112,7 @@ input.addEventListener("keydown", (e) => {
   if (e.isComposing || e.keyCode === 229) return
   if (e.key === "Escape") {
     e.preventDefault()
+    flushDraftSync()
     window.tomoQuickChat?.close()
     return
   }
@@ -96,4 +124,4 @@ input.addEventListener("keydown", (e) => {
 sendButton.addEventListener("click", send)
 
 // 打开后先给一个合理高度，避免首帧闪烁
-window.tomoQuickChat?.resize(quickChatHeightForLines(1))
+sendResize(quickChatHeightForLines(1))

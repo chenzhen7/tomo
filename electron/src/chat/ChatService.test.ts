@@ -784,7 +784,7 @@ describe("ChatService", () => {
     expect(assistant?.reasoning?.text).toBe("先想再想")
     expect(assistant?.reasoning?.durationMs).toBeTypeOf("number")
     expect(chatEvents).toContainEqual(
-      expect.objectContaining({ type: "reasoningDelta", text: "先想" }),
+      expect.objectContaining({ type: "reasoningDelta", text: "先想再想" }),
     )
     expect(chatEvents).toContainEqual(
       expect.objectContaining({

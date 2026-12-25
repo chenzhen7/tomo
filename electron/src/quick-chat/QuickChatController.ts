@@ -34,19 +34,17 @@ export class QuickChatController {
   }
 
   open() {
-    const bootstrap = this.deps.chat.bootstrap()
-    const characterId = bootstrap.activeId
-    if (characterId === null) {
+    const active = this.deps.chat.activeCharacterInfo()
+    if (!active) {
       this.showError("还没有选中的角色")
       return
     }
-    const session = this.deps.chat.currentSession(characterId)
+    const session = this.deps.chat.currentSession(active.id)
     this.activeRequestId = session
       ? this.deps.chat.activeRequestFor(session.id)
       : null
     this.deps.window.showAtCursor({
-      characterName:
-        bootstrap.characters.find((c) => c.id === characterId)?.name ?? "角色",
+      characterName: active.name,
       draft: this.draft,
       readOnly: this.activeRequestId !== null,
     })
@@ -57,8 +55,8 @@ export class QuickChatController {
     if (!content) return
     // Enter 乐观关窗：发送失败时草稿仍在，下次打开可以重试
     this.deps.window.hide()
-    const characterId = this.deps.chat.bootstrap().activeId
-    if (characterId === null) {
+    const active = this.deps.chat.activeCharacterInfo()
+    if (!active) {
       this.showError("还没有选中的角色")
       return
     }
@@ -66,7 +64,7 @@ export class QuickChatController {
     let sessionId: number
     let requestId: string
     try {
-      const session = this.deps.chat.ensureCurrentSession(characterId)
+      const session = this.deps.chat.ensureCurrentSession(active.id)
       sessionId = session.id
       requestId = this.deps.chat.send(session.id, content).requestId
     } catch (err) {

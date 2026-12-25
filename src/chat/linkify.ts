@@ -17,6 +17,10 @@ const TRAILING_PUNCTUATION = new Set([
 ])
 
 export function splitLinks(text: string): LinkPart[] {
+  if (!text) return []
+  // 快速路径：不含 http(s):// 的气泡直接跳过正则与 URL 校验
+  if (!/https?:\/\//i.test(text)) return [{ kind: "text", text }]
+
   const parts: LinkPart[] = []
   let cursor = 0
 

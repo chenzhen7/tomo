@@ -21,6 +21,71 @@ export type PetPick =
   | { kind: "installed"; source: PetdexSource; slug: string }
   | { kind: "file" }
 
+/** 弹窗行高仅 40×40 CSS px：按单帧 96px × 8 列限宽解码，避免并发全分辨率解码全部已装宠物 */
+const INSTALLED_PET_DECODE_WIDTH = 768
+
+function InstalledPetRow({
+  pet,
+  busy,
+  onSelect,
+}: {
+  pet: InstalledPetView
+  busy: boolean
+  onSelect: () => void
+}) {
+  const ref = React.useRef<HTMLLIElement>(null)
+  const [nearView, setNearView] = React.useState(false)
+
+  React.useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: "120px" },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <li ref={ref}>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={onSelect}
+        className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {nearView ? (
+          <PetPreview
+            sheetUrl={pet.sheetUrl}
+            name={pet.name}
+            animate
+            decodeWidth={INSTALLED_PET_DECODE_WIDTH}
+            className="size-10"
+          />
+        ) : (
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-muted-foreground select-none">
+            {pet.name.slice(0, 1)}
+          </div>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium">{pet.name}</span>
+          <span className="truncate text-xs text-muted-foreground">{pet.slug}</span>
+        </span>
+        {/* 两个根里的同名宠物会各占一行、并排出现——标签是它们唯一的区别 */}
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+          {PETDEX_SOURCE_LABEL[pet.source]}
+        </span>
+      </button>
+    </li>
+  )
+}
+
 /**
  * 「添加宠物 / 更换宠物」弹窗。
  *
@@ -132,31 +197,12 @@ export function AddPetDialog({
             <>
               <ul className="-mx-1 flex max-h-64 flex-col gap-0.5 overflow-y-auto p-1">
                 {pets.map((p) => (
-                  <li key={`${p.source}/${p.slug}`}>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => pick({ kind: "installed", source: p.source, slug: p.slug })}
-                      className="flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <PetPreview
-                        sheetUrl={p.sheetUrl}
-                        name={p.name}
-                        animate
-                        className="size-10"
-                      />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">{p.name}</span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {p.slug}
-                        </span>
-                      </span>
-                      {/* 两个根里的同名宠物会各占一行、并排出现——标签是它们唯一的区别 */}
-                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                        {PETDEX_SOURCE_LABEL[p.source]}
-                      </span>
-                    </button>
-                  </li>
+                  <InstalledPetRow
+                    key={`${p.source}/${p.slug}`}
+                    pet={p}
+                    busy={busy}
+                    onSelect={() => pick({ kind: "installed", source: p.source, slug: p.slug })}
+                  />
                 ))}
               </ul>
               <PetdexHint />

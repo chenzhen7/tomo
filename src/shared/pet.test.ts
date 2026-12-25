@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   PET_SHEET_COLUMNS,
+  PET_STATE_DURATION_MS,
   PET_STATE_FRAME_MS,
   PET_STATE_ROWS,
   PET_BODY_SIZE,
@@ -28,6 +29,7 @@ import {
   deriveSheetGeometry,
   frameAtMs,
   frameStep,
+  nextFrameStep,
   isSafeRelPath,
   parseWebmPetJson,
   missingWebmCoreStates,
@@ -544,5 +546,28 @@ describe("WebM 宠物包契约（tomo-webm）", () => {
     expect(webmSemanticPetState("success")).toBe("jumping")
     expect(webmSemanticPetState("poke")).toBeNull()
     expect(webmSemanticPetState("dragging")).toBeNull()
+  })
+})
+
+describe("nextFrameStep 与预计算时长", () => {
+  it("PET_STATE_DURATION_MS 与逐帧时长数组之和一致", () => {
+    for (const [state, frames] of Object.entries(PET_STATE_FRAME_MS)) {
+      expect(PET_STATE_DURATION_MS[state as keyof typeof PET_STATE_FRAME_MS]).toBe(
+        frames.reduce((sum, ms) => sum + ms, 0),
+      )
+    }
+  })
+
+  it("循环态返回精确的剩余毫秒数，瞬时态播完返回 delayMs = null", () => {
+    // idle = [280, 110, 110, 140, 140, 320]
+    expect(nextFrameStep("idle", 0, false)).toEqual({ frame: 0, delayMs: 280 })
+    expect(nextFrameStep("idle", 279, false)).toEqual({ frame: 0, delayMs: 1 })
+    expect(nextFrameStep("idle", 280, false)).toEqual({ frame: 1, delayMs: 110 })
+    expect(nextFrameStep("idle", 1100, false)).toEqual({ frame: 0, delayMs: 280 })
+
+    // waving = [140, 140, 140, 280], total = 700
+    expect(nextFrameStep("waving", 420, true)).toEqual({ frame: 3, delayMs: 280 })
+    expect(nextFrameStep("waving", 700, true)).toEqual({ frame: 3, delayMs: null })
+    expect(nextFrameStep("waving", 9999, true)).toEqual({ frame: 3, delayMs: null })
   })
 })

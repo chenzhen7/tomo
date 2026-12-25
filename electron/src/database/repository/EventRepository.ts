@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm"
+import { and, asc, eq, sql } from "drizzle-orm"
 
 import type { AbstractEvent, BindableEvent } from "../../../../src/shared/events"
 import { eventAudio } from "../schema"
@@ -65,12 +65,13 @@ export class EventRepository extends BaseRepository {
     )
   }
 
-  /** 某角色的全部绑定（绑定页视图用） */
+  /** 某角色的全部绑定（绑定页视图用，按插入顺序返回） */
   listBindingsForCharacter(characterId: number): BindingRow[] {
     return this.db
       .select(BINDING_SELECT)
       .from(eventAudio)
       .where(eq(eventAudio.characterId, characterId))
+      .orderBy(asc(eventAudio.id))
       .all() as BindingRow[]
   }
 

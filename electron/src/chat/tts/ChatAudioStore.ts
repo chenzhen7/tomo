@@ -61,6 +61,29 @@ export class ChatAudioStore {
     return fs.existsSync(this.absolutePathOf(file))
   }
 
+  /** 按消息目录缓存 readdir 结果：同一消息多条语音只读一次目录 */
+  createExistsChecker(): (file: string) => boolean {
+    const dirCache = new Map<string, Set<string> | null>()
+    return (file: string) => {
+      if (!isSafeChatAudioFile(file)) return false
+      const slash = file.lastIndexOf("/")
+      const dirKey = slash >= 0 ? file.slice(0, slash) : ""
+      const base = slash >= 0 ? file.slice(slash + 1) : file
+      let entries = dirCache.get(dirKey)
+      if (entries === undefined) {
+        try {
+          const absDir = this.absolutePathOf(dirKey)
+          entries = new Set(fs.readdirSync(absDir))
+        } catch {
+          // 目录不存在或不可读：按缺失缓存，避免同一批重复碰磁盘
+          entries = null
+        }
+        dirCache.set(dirKey, entries)
+      }
+      return entries !== null && entries.has(base)
+    }
+  }
+
   url(file: string): string {
     return chatAudioResUrl(file)
   }

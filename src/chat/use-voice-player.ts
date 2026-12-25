@@ -9,20 +9,31 @@ import { voiceContinuationIndexes, type VoiceClip } from "@/shared/tts"
  * 连播只在点播的那条消息内进行，且只接点播瞬间仍未播过的语音。
  * 不接事件语音的 AudioPlayer，也不受播放守卫音量影响。
  */
+function releaseAudio(audio: HTMLAudioElement): void {
+  audio.onended = null
+  audio.onerror = null
+  audio.pause()
+  audio.removeAttribute("src")
+  audio.load()
+}
+
 export function useVoicePlayer() {
   const audioRef = React.useRef<HTMLAudioElement | null>(null)
-  const [playingKey, setPlayingKey] = React.useState<string | null>(null)
+  const playingKeyRef = React.useRef<string | null>(null)
+  const [playingKey, setPlayingKeyState] = React.useState<string | null>(null)
+
+  const setPlayingKey = React.useCallback((key: string | null) => {
+    playingKeyRef.current = key
+    setPlayingKeyState(key)
+  }, [])
 
   const stop = React.useCallback(() => {
     const audio = audioRef.current
     if (!audio) return
-    audio.onended = null
-    audio.onerror = null
-    audio.pause()
-    audio.src = ""
     audioRef.current = null
+    releaseAudio(audio)
     setPlayingKey(null)
-  }, [])
+  }, [setPlayingKey])
 
   const toggle = React.useCallback(
     (
@@ -31,7 +42,7 @@ export function useVoicePlayer() {
       isPlayed: (key: string) => boolean,
       onClipStarted?: (key: string) => void,
     ) => {
-      if (audioRef.current && playingKey === key) {
+      if (audioRef.current && playingKeyRef.current === key) {
         stop()
         return
       }
@@ -62,9 +73,8 @@ export function useVoicePlayer() {
 
         const clear = () => {
           if (audioRef.current !== audio) return
-          audio.onended = null
-          audio.onerror = null
           audioRef.current = null
+          releaseAudio(audio)
           setPlayingKey(null)
         }
 
@@ -96,7 +106,7 @@ export function useVoicePlayer() {
 
       playAt(startIndex)
     },
-    [playingKey, stop],
+    [setPlayingKey, stop],
   )
 
   // 卸载时只暂停，不在清理里 setState
@@ -104,11 +114,8 @@ export function useVoicePlayer() {
     () => () => {
       const audio = audioRef.current
       if (!audio) return
-      audio.onended = null
-      audio.onerror = null
-      audio.pause()
-      audio.src = ""
       audioRef.current = null
+      releaseAudio(audio)
     },
     [],
   )

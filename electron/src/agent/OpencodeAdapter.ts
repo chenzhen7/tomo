@@ -28,18 +28,23 @@ const RUNTIME_PATH = ${JSON.stringify(runtimePath)}
 const MAP = ${JSON.stringify(HOOK_EVENT_MAP.opencode)}
 
 export const TomoOpencodePlugin = async ({ directory }) => {
+  let cachedRt = null
+  const readRuntime = () => {
+    try {
+      cachedRt = JSON.parse(fs.readFileSync(RUNTIME_PATH, "utf8"))
+    } catch {
+      cachedRt = null
+    }
+    return cachedRt
+  }
   return {
     event: async ({ event }) => {
       const name = typeof event?.type === "string" ? event.type : null
       const mapped = name && MAP[name]
       if (!mapped) return
-      // runtime.json 读不到 = tomo 未运行，事件直接丢弃
-      let rt
-      try {
-        rt = JSON.parse(fs.readFileSync(RUNTIME_PATH, "utf8"))
-      } catch {
-        return
-      }
+      // 进程内缓存 runtime.json；未运行或连接失败时才重读，避免每次事件同步读盘
+      const rt = cachedRt || readRuntime()
+      if (!rt) return
       const envelope = JSON.stringify({
         agent: AGENT,
         event: mapped,
@@ -54,7 +59,11 @@ export const TomoOpencodePlugin = async ({ directory }) => {
           "X-Tomo-Token": rt.token,
         },
         body: envelope,
-      }).catch(() => {})
+        signal: AbortSignal.timeout(1000),
+      }).catch(() => {
+        // 端口可能已随 tomo 重启变更：清缓存待下一条事件重读
+        cachedRt = null
+      })
     },
   }
 }

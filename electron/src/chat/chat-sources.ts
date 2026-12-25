@@ -34,6 +34,8 @@ export interface ChatStickerFile {
 export interface ChatStickerSource {
   /** 角色贴纸 ID（Prompt 目录） */
   characterIds(characterId: number): string[]
+  /** 批量获取角色贴纸映射（视图构建一次查询，避免 N+1） */
+  characterStickerMap?(characterId: number): Map<string, ChatStickerFile>
   /** 按 ID 查文件；没有该 ID 返回 null */
   characterSticker(characterId: number, id: string): ChatStickerFile | null
   characterFileExists(characterId: number, file: string): boolean

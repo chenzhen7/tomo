@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { stripVoiceTags, visibleVoiceText } from "./voice-tag"
+import {
+  VoiceTagFilter,
+  stripVoiceTags,
+  visibleVoiceText,
+} from "./voice-tag"
 
 describe("stripVoiceTags", () => {
   it("剥离句首与句中的英文标记", () => {
@@ -89,5 +93,33 @@ describe("visibleVoiceText", () => {
   it("不像标记的未闭合方括号不压住", () => {
     expect(visibleVoiceText("数组 [1")).toBe("数组 [1")
     expect(visibleVoiceText("注释 [注")).toBe("注释 [注")
+  })
+})
+
+describe("VoiceTagFilter", () => {
+  it("逐字符喂入与整串 visibleVoiceText 结果一致（含代码/URL/链接）", () => {
+    const samples = [
+      "[sad]你好啊[sighs]！",
+      "看 ```ts\nconst a = [sad]\n``` 这段[gentle]",
+      "这是 `[sad]` 行内代码",
+      "打开 https://x.test/[sad] 看看",
+      "[文档](https://x.test/[sad])好了",
+      "[sticker:happy_01]嗯嗯",
+      "数组 [1 和注释 [注",
+    ]
+    for (const sample of samples) {
+      const filter = new VoiceTagFilter()
+      let out = ""
+      for (const ch of sample) out += filter.push(ch)
+      expect(out).toBe(visibleVoiceText(sample))
+    }
+  })
+
+  it("paired 模式下逐字符剥离 drama-3 尖括号标签", () => {
+    const sample = "这<emphasis>真的</emphasis>很重要，<whisper>别声张</whisper>。"
+    const filter = new VoiceTagFilter({ paired: true })
+    let out = ""
+    for (const ch of sample) out += filter.push(ch)
+    expect(out).toBe(visibleVoiceText(sample, { paired: true }))
   })
 })

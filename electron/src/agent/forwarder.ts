@@ -14,7 +14,6 @@ export function buildForwarderSource(): string {
   return `// tomo 薄转发器：各 Agent 的 command hook → tomo 本地服务。由 tomo 安装器生成，勿手改。
 // fire-and-forget：投递失败直接丢弃，不 spool 不补发（过期的陪伴语音没有意义）。
 const fs = require("fs")
-const http = require("http")
 const path = require("path")
 
 // 原生事件名 → 抽象事件名（tomo 事件目录契约）。查不到 = 该事件不接入，直接丢弃。
@@ -91,13 +90,14 @@ process.stdin.on("end", () => {
 })
 
 function post(rt, body) {
+  const http = require("http")
   const req = http.request(
     {
       host: "127.0.0.1",
       port: rt.port,
       path: "/event",
       method: "POST",
-      timeout: 2000,
+      timeout: 400,
       headers: {
         "Content-Type": "application/json",
         "X-Tomo-Token": rt.token,

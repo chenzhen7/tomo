@@ -23,7 +23,7 @@ import type {
 
 import { formatUpdated } from "./session-time"
 
-export function SessionSidebar({
+function SessionSidebarImpl({
   characters,
   viewedId,
   disabled,
@@ -224,6 +224,8 @@ export function SessionSidebar({
     </aside>
   )
 }
+
+export const SessionSidebar = React.memo(SessionSidebarImpl)
 
 /**
  * 视图内才请求头像：侧边栏可能一次列出几十个角色。

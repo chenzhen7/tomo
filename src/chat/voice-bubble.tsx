@@ -29,17 +29,47 @@ import { PlainText } from "./plain-text"
 const durationCache = new Map<string, Promise<number>>()
 /** 音频 URL 每条消息唯一，长期使用要封顶，否则缓存只增不减 */
 const MAX_CACHED_DURATIONS = 500
+/** 旧消息缺 durationMs 时限制并发探测，避免打开长会话瞬间拉起大量解码器 */
+const PROBE_CONCURRENCY = 4
+let activeProbes = 0
+const probeQueue: Array<() => void> = []
+
+function drainProbeQueue(): void {
+  while (activeProbes < PROBE_CONCURRENCY && probeQueue.length > 0) {
+    const start = probeQueue.shift()
+    if (!start) break
+    activeProbes += 1
+    start()
+  }
+}
 
 function probeOnce(url: string): Promise<number> {
   const cached = durationCache.get(url)
   if (cached) return cached
-  const pending = probeDuration(url)
+  const pending = new Promise<number>((resolve) => {
+    probeQueue.push(() => {
+      void probeDuration(url)
+        .then(resolve)
+        .finally(() => {
+          activeProbes -= 1
+          drainProbeQueue()
+        })
+    })
+    drainProbeQueue()
+  })
   durationCache.set(url, pending)
   if (durationCache.size > MAX_CACHED_DURATIONS) {
     const oldest = durationCache.keys().next().value
     if (oldest !== undefined) durationCache.delete(oldest)
   }
   return pending
+}
+
+function durationMsToSeconds(durationMs: number | undefined): number | null {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs <= 0) {
+    return null
+  }
+  return Math.round((durationMs / 1000) * 10) / 10
 }
 
 /** 合成中的语音占位：先占住气泡位置，避免文字闪一下再原地变成语音 */
@@ -74,11 +104,12 @@ export function VoicePendingBubble({
 
 /**
  * 微信式语音气泡：默认只显示喇叭 + 时长；未播红点；点「转文字」展开原文。
- * 时长以渲染端 probe 为准；元数据未到时按字数估算宽度。
+ * 优先使用主进程下发的 durationMs；旧消息缺少时回退渲染端 probe（未到时按字数估算）。
  */
 export function VoiceBubble({
   text,
   url,
+  durationMs,
   isUser,
   played,
   expanded,
@@ -91,6 +122,7 @@ export function VoiceBubble({
 }: {
   text: string
   url: string
+  durationMs?: number
   isUser: boolean
   played: boolean
   expanded: boolean
@@ -104,7 +136,9 @@ export function VoiceBubble({
   onExpandOnly: () => void
   onStop: () => void
 }) {
-  const [seconds, setSeconds] = React.useState(() => estimateVoiceSeconds(text))
+  const knownSeconds = durationMsToSeconds(durationMs)
+  const [probedSeconds, setProbedSeconds] = React.useState<number | null>(null)
+  const seconds = knownSeconds ?? probedSeconds ?? estimateVoiceSeconds(text)
   const playingRef = React.useRef(playing)
 
   React.useEffect(() => {
@@ -119,15 +153,16 @@ export function VoiceBubble({
   }, [onStop])
 
   React.useEffect(() => {
+    if (knownSeconds !== null) return
     let cancelled = false
     void probeOnce(url).then((probed) => {
       if (cancelled || probed <= 0) return
-      setSeconds(probed)
+      setProbedSeconds(probed)
     })
     return () => {
       cancelled = true
     }
-  }, [url])
+  }, [knownSeconds, url])
 
   // 主进程按 75 字预筛；这里再用实际时长兜一层 15 秒上限
   if (seconds > VOICE_MAX_SECONDS) {

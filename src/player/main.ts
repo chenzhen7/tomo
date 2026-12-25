@@ -23,48 +23,52 @@ declare global {
   }
 }
 
-let current: { audio: HTMLAudioElement; playId: number } | null = null
+const audio = new Audio()
+let currentPlayId: number | null = null
 
 function stopCurrent() {
-  if (!current) return
-  current.audio.pause()
-  current.audio.src = ""
-  current = null
+  audio.onended = null
+  audio.onerror = null
+  audio.pause()
+  audio.removeAttribute("src")
+  audio.load()
+  currentPlayId = null
 }
 
 function play(req: PlayRequest) {
   stopCurrent()
-  const audio = new Audio(req.url)
+  const playId = req.playId
+  currentPlayId = playId
   audio.volume = Math.max(0, Math.min(1, req.volume))
-  current = { audio, playId: req.playId }
 
   audio.onended = () => {
-    if (current?.playId === req.playId) current = null
-    window.tomoPlayer.sendEnded(req.playId)
+    if (currentPlayId === playId) currentPlayId = null
+    window.tomoPlayer.sendEnded(playId)
   }
   audio.onerror = () => {
     const message = audio.error
       ? `code=${audio.error.code} ${audio.error.message}`
       : "unknown"
-    window.tomoPlayer.sendError(req.playId, message)
-    if (current?.playId === req.playId) current = null
+    window.tomoPlayer.sendError(playId, message)
+    if (currentPlayId === playId) currentPlayId = null
     // 出错也要收尾，否则主进程会一直认为在播放
-    window.tomoPlayer.sendEnded(req.playId)
+    window.tomoPlayer.sendEnded(playId)
   }
+  audio.src = req.url
   void audio.play().catch((e: unknown) => {
     window.tomoPlayer.sendError(
-      req.playId,
+      playId,
       e instanceof Error ? e.message : String(e),
     )
-    if (current?.playId === req.playId) current = null
-    window.tomoPlayer.sendEnded(req.playId)
+    if (currentPlayId === playId) currentPlayId = null
+    window.tomoPlayer.sendEnded(playId)
   })
 }
 
 window.tomoPlayer.onPlay(play)
 window.tomoPlayer.onStop(() => {
-  const c = current
+  const playId = currentPlayId
   stopCurrent()
-  if (c) window.tomoPlayer.sendEnded(c.playId)
+  if (playId !== null) window.tomoPlayer.sendEnded(playId)
 })
 window.tomoPlayer.sendReady()

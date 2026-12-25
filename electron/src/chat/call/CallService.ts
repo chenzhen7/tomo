@@ -31,6 +31,52 @@ import { truncateToPlayed } from "./truncate"
 const MAX_CONSECUTIVE_ASR_FAILURES = 2
 /** 取消生成后等终态落库的兜底；到点仍没等到就直接按进度裁剪 */
 const TRUNCATION_FALLBACK_MS = 3_000
+/** 单轮并发预取的 TTS 请求上限，兼顾低延迟与服务商限流 */
+const MAX_TTS_CONCURRENCY = 3
+
+type TtsPrefetchResult =
+  | { ok: true; bytes: Uint8Array }
+  | { ok: false; err: unknown }
+
+interface TtsPool {
+  inFlight: number
+  queue: Array<() => void>
+}
+
+function createTtsPool(): TtsPool {
+  return { inFlight: 0, queue: [] }
+}
+
+function runWithTtsPool<T>(
+  pool: TtsPool,
+  signal: AbortSignal,
+  task: () => Promise<T>,
+): Promise<T | null> {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      if (signal.aborted) {
+        drain()
+        resolve(null)
+        return
+      }
+      pool.inFlight += 1
+      void task()
+        .then(resolve, reject)
+        .finally(() => {
+          pool.inFlight -= 1
+          drain()
+        })
+    }
+    const drain = () => {
+      while (pool.inFlight < MAX_TTS_CONCURRENCY && pool.queue.length > 0) {
+        const next = pool.queue.shift()
+        next?.()
+      }
+    }
+    pool.queue.push(start)
+    drain()
+  })
+}
 
 interface CallVoice {
   entry: TtsEntry
@@ -51,6 +97,7 @@ interface ActiveCall {
   /** 本轮已提交合成的段；防止同一段重复合成 */
   spoken: Set<string>
   ttsAbort: AbortController
+  ttsPool: TtsPool
   ttsChain: Promise<void>
   /** 打断/挂断时记录的播放进度、目标消息与所属轮次，等生成终态到达后再裁剪 */
   pending: {
@@ -159,6 +206,7 @@ export class CallService {
       assistantMessageId: null,
       spoken: new Set(),
       ttsAbort: new AbortController(),
+      ttsPool: createTtsPool(),
       ttsChain: Promise.resolve(),
       pending: null,
       truncationTimer: null,
@@ -172,6 +220,11 @@ export class CallService {
       phase: "connected",
       startedAt: call.startedAt,
     }
+  }
+
+  /** 窗口节流判断：是否正处于活跃通话中 */
+  isActive(): boolean {
+    return this.active !== null && !this.active.closed
   }
 
   /** 本地 VAD 判定「你开始说话了」：开一轮识别，音频随后的 pushAudio 进入 */
@@ -206,7 +259,9 @@ export class CallService {
   }
 
   pushAudio(chunk: Uint8Array): void {
-    this.active?.utterance?.push(Buffer.from(chunk))
+    this.active?.utterance?.push(
+      Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+    )
   }
 
   /** 本地 VAD 判定「你说完了」：提交最终结果 */
@@ -355,17 +410,15 @@ export class CallService {
     // 新一轮开始：上一轮残留的合成作废
     call.ttsAbort.abort()
     call.ttsAbort = new AbortController()
+    call.ttsPool = createTtsPool()
     call.ttsChain = Promise.resolve()
     call.spoken.clear()
     call.requestId = null
 
     try {
-      const run = this.chat.send(call.sessionId, text, { call: true })
+      const run = this.chat.sendCall(call.sessionId, text)
       call.requestId = run.requestId
-      const assistant = [...run.messages]
-        .reverse()
-        .find((message) => message.role === "assistant")
-      call.assistantMessageId = assistant?.id ?? null
+      call.assistantMessageId = run.assistantMessageId
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       this.emit({
@@ -397,22 +450,35 @@ export class CallService {
     if (call.spoken.has(segmentId)) return
     call.spoken.add(segmentId)
     const signal = call.ttsAbort.signal
-    call.ttsChain = call.ttsChain.then(async () => {
-      if (call.closed || signal.aborted) return
-      try {
-        const result = await this.tts.synthesize(
+    const pool = call.ttsPool
+
+    const synthPromise: Promise<TtsPrefetchResult | null> = runWithTtsPool(
+      pool,
+      signal,
+      () =>
+        this.tts.synthesize(
           call.voice.entry,
           call.voice.apiKey,
           call.voice.voiceId,
           text,
           signal,
-        )
-        if (call.closed || signal.aborted) return
-        this.emit({ type: "assistantAudio", segmentId, audio: result.bytes })
-      } catch (err) {
-        if (call.closed || signal.aborted) return
-        const message = err instanceof Error ? err.message : String(err)
-        console.error(`[call-tts] 段 ${segmentId} 合成失败：`, err)
+        ),
+    ).then(
+      (result) => (result ? { ok: true, bytes: result.bytes } : null),
+      (err: unknown) => ({ ok: false, err }),
+    )
+
+    // 合成并发预取（最多 MAX_TTS_CONCURRENCY 路），仅 emit 串行按段序输出
+    call.ttsChain = call.ttsChain.then(async () => {
+      if (call.closed || signal.aborted) return
+      const outcome = await synthPromise
+      if (!outcome || call.closed || signal.aborted) return
+      if (outcome.ok) {
+        this.emit({ type: "assistantAudio", segmentId, audio: outcome.bytes })
+      } else {
+        const message =
+          outcome.err instanceof Error ? outcome.err.message : String(outcome.err)
+        console.error(`[call-tts] 段 ${segmentId} 合成失败：`, outcome.err)
         this.emit({ type: "assistantAudioError", segmentId, message })
       }
     })

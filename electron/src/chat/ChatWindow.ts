@@ -48,6 +48,7 @@ const CHANNEL_OF: Record<ChatStreamPush["type"], string> = {
 export class ChatWindow {
   private readonly settings: SettingsRepository
   private readonly isQuitting: () => boolean
+  private readonly isBusy: () => boolean
   private win: BrowserWindow | null = null
   private chrome: WindowChrome | null = null
   private ready = false
@@ -63,9 +64,17 @@ export class ChatWindow {
   constructor(deps: {
     settings: SettingsRepository
     isQuitting: () => boolean
+    isBusy?: () => boolean
   }) {
     this.settings = deps.settings
     this.isQuitting = deps.isQuitting
+    this.isBusy = deps.isBusy ?? (() => false)
+  }
+
+  private syncThrottling() {
+    if (!this.win || this.win.isDestroyed()) return
+    const throttle = !this.win.isVisible() && !this.isBusy()
+    this.win.webContents.setBackgroundThrottling(throttle)
   }
 
   /** 打开（或聚焦）聊天窗口；首次调用才创建 BrowserWindow */
@@ -119,22 +128,30 @@ export class ChatWindow {
   /** 通话事件（字幕/音频/状态）；通话状态由主进程持有，窗口不在时内容照常落库 */
   sendCall(event: CallEvent) {
     if (!this.ready || !this.win) return
+    if (event.type !== "ended" && !this.win.isVisible()) {
+      this.win.webContents.setBackgroundThrottling(false)
+    }
     try {
       this.win.webContents.send(IPC.chatCallEvent, event)
     } catch (e) {
       console.error("[call] 推送通话事件失败：", e)
     }
+    if (event.type === "ended") this.syncThrottling()
   }
 
   /** 主进程 → 聊天窗口的流式事件；窗口不存在/未就绪时直接丢弃（内容已落库） */
   send(event: ChatStreamPush) {
     if (!this.ready || !this.win) return
+    if (this.isBusy() && !this.win.isVisible()) {
+      this.win.webContents.setBackgroundThrottling(false)
+    }
     try {
       this.win.webContents.send(CHANNEL_OF[event.type], event)
     } catch (e) {
       // 窗口可能刚被销毁；生成任务本身不受影响，内容仍会落库
       console.error("[chat] 推送流式事件失败：", e)
     }
+    if (event.type === "done" || event.type === "error") this.syncThrottling()
   }
 
   private ensureWindow(): BrowserWindow {
@@ -179,6 +196,8 @@ export class ChatWindow {
 
     win.on("moved", this.scheduleSave)
     win.on("resized", this.scheduleSave)
+    win.on("show", () => win.webContents.setBackgroundThrottling(false))
+    win.on("hide", () => this.syncThrottling())
     win.on("close", (e) => {
       this.saveBounds()
       if (this.isQuitting()) return

@@ -64,6 +64,7 @@ export class PetWindow {
   private scale = DEFAULT_PET_SCALE
   /** 显示模式变化的防抖定时器：到点销毁重建窗口（原因见 handleDisplayMetricsChanged） */
   private displayChangeTimer: ReturnType<typeof setTimeout> | null = null
+  private lastToolbarSettings: PetToolbarSettings | null = null
 
   constructor(
     settings: SettingsRepository,
@@ -170,8 +171,18 @@ export class PetWindow {
     this.placeBodyAt({ x, y })
   }
 
-  refreshToolbar() {
-    this.send(IPC.petToolbarSettings, this.toolbarSettings())
+  refreshToolbar(force = false) {
+    const next = this.toolbarSettings()
+    if (
+      !force &&
+      this.lastToolbarSettings &&
+      this.lastToolbarSettings.position === next.position &&
+      this.lastToolbarSettings.muted === next.muted
+    ) {
+      return
+    }
+    this.lastToolbarSettings = next
+    this.send(IPC.petToolbarSettings, next)
   }
 
   refreshScale() {
@@ -239,7 +250,10 @@ export class PetWindow {
     }
   }
 
-  private placeBodyAt(body: { x: number; y: number }) {
+  private placeBodyAt(
+    body: { x: number; y: number },
+    options?: { updateToolbar?: boolean },
+  ) {
     const display = screen.getDisplayNearestPoint(body)
     const { windowSize } = petLayout(this.scale)
     const position = petWindowPosition(body, display.workArea, display.bounds, this.scale)
@@ -249,7 +263,7 @@ export class PetWindow {
     // 下沉 1px，越拖离光标越远；按住不动时，窗口在光标下长高又会诱发合成 mousemove，宠物自己往下掉。
     // 尺寸固定后位置是纯函数，重复调用不累计。
     this.win?.setBounds({ ...position, ...windowSize })
-    this.refreshToolbar()
+    if (options?.updateToolbar !== false) this.refreshToolbar()
   }
 
   /**
@@ -312,6 +326,7 @@ export class PetWindow {
     this.dragOffset = null
     this.currentSource = null
     this.currentSourceKey = null
+    this.lastToolbarSettings = null
     const win = this.win
     // 先自己清引用再 destroy：closed 是异步的，中间任何一次 applySource 都不能拿到已销毁的窗口。
     // 旧窗口迟到的 closed 回调由 generation 守卫挡住，不会误清新窗口的字段
@@ -355,6 +370,7 @@ export class PetWindow {
         this.ready = false
         this.currentSource = null
         this.currentSourceKey = null
+        this.lastToolbarSettings = null
       }
     })
 
@@ -382,7 +398,7 @@ export class PetWindow {
       this.send(IPC.petSetScale, this.scale)
       if (this.currentSource) this.send(IPC.petSetSource, this.currentSource)
       this.send(IPC.petSetState, this.resumeState())
-      this.refreshToolbar()
+      this.refreshToolbar(true)
       this.refreshBubbleSettings()
       this.refreshOutlineStyle()
       // 无条件显示：窗口只可能由 applySource(url) 建出来（有人要宠物才建），
@@ -438,10 +454,13 @@ export class PetWindow {
     ipcMain.on(IPC.petDragMove, (_e, p: { x: number; y: number }) => {
       if (!this.win || !this.dragOffset) return
       const { bodyOffset } = petLayout(this.scale)
-      this.placeBodyAt({
-        x: p.x - this.dragOffset.x + bodyOffset.x,
-        y: p.y - this.dragOffset.y + bodyOffset.y,
-      })
+      this.placeBodyAt(
+        {
+          x: p.x - this.dragOffset.x + bodyOffset.x,
+          y: p.y - this.dragOffset.y + bodyOffset.y,
+        },
+        { updateToolbar: false },
+      )
     })
     ipcMain.on(IPC.petDragEnd, () => {
       this.dragging = false
@@ -455,6 +474,7 @@ export class PetWindow {
         y: y + bodyOffset.y,
       })
       this.refreshScale()
+      this.refreshToolbar()
       // 松手续播：问状态机此刻的真相，而不是窗口自己记的那份快照（契约 §4）。
       // resume 顺带重锚瞬时态的闹钟——窗口是从头播这一轮的
       this.send(IPC.petSetState, this.resumeState())

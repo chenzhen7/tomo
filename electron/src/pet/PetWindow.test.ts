@@ -217,6 +217,29 @@ describe("PetWindow 展示大小", () => {
     expect(win.bounds.height).toBe(windowSize.height)
   })
 
+  it("拖拽移动期间不下发工具栏 IPC，松手后仅在变化时刷新", () => {
+    const { pet, win, ready } = setup()
+    ready()
+    win.webContents.send.mockClear()
+    emit(IPC.petDragStart, { x: 550, y: 700 })
+    for (let i = 0; i < 10; i++) {
+      emit(IPC.petDragMove, { x: 550 + i * 5, y: 700 + i * 5 })
+    }
+    expect(
+      win.webContents.send.mock.calls.some(([name]) => name === IPC.petToolbarSettings)
+    ).toBe(false)
+    emit(IPC.petDragEnd)
+    // 未改变位置/静音时去重，不再发重复 IPC
+    expect(
+      win.webContents.send.mock.calls.some(([name]) => name === IPC.petToolbarSettings)
+    ).toBe(false)
+    // 强制刷新仍会下发（如窗口重建后）
+    pet.refreshToolbar(true)
+    expect(
+      win.webContents.send.mock.calls.filter(([name]) => name === IPC.petToolbarSettings)
+    ).toHaveLength(1)
+  })
+
   it("缩放后的位置重置和贴边拖拽使用当前尺寸", () => {
     const { pet, win, ready, settings, setScale } = setup()
     ready()

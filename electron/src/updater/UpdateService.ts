@@ -37,7 +37,7 @@ export class UpdateService implements UpdaterService {
   private status: UpdateStatus = { state: "idle" }
   private readonly updater: UpdaterLike
   private readonly currentVersion: string
-  private readonly forced: boolean
+  private forced: boolean
   private readonly hooks: UpdateServiceHooks
 
   constructor(
@@ -96,6 +96,10 @@ export class UpdateService implements UpdaterService {
       console.error("[updater] 更新出错：", err)
       this.setStatus({ state: "error", message: errMsg(err) })
     })
+  }
+
+  setForced(forced: boolean): void {
+    this.forced = forced
   }
 
   view(): UpdateView {

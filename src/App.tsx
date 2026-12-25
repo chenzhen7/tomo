@@ -6,17 +6,33 @@ import { AppToaster } from "@/components/app-toaster"
 import { AppShell, type PageKey } from "@/components/layout/app-shell"
 import { UpdateDialog } from "@/components/update-dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { StatsPage } from "@/pages/stats-page"
-import { StatusPage } from "@/pages/status-page"
-import { CharacterDetailPage } from "@/pages/character-detail-page"
 import { CharactersPage } from "@/pages/characters-page"
-import { MarketPage } from "@/pages/market-page"
-import { MakerPage } from "@/pages/maker-page"
-import { SettingsPage } from "@/pages/settings-page"
 import { backend, toastError } from "@/lib/backend"
 import { useTomoStore } from "@/lib/tomo-store"
 import type { SettingsSectionKey } from "@/lib/types"
 import { useUpdateStore } from "@/lib/update-store"
+
+// 非默认页按需分包：首屏不加载 recharts（统计页独占）与其余重页面
+const StatsPage = React.lazy(() =>
+  import("@/pages/stats-page").then((m) => ({ default: m.StatsPage }))
+)
+const StatusPage = React.lazy(() =>
+  import("@/pages/status-page").then((m) => ({ default: m.StatusPage }))
+)
+const CharacterDetailPage = React.lazy(() =>
+  import("@/pages/character-detail-page").then((m) => ({
+    default: m.CharacterDetailPage,
+  }))
+)
+const MarketPage = React.lazy(() =>
+  import("@/pages/market-page").then((m) => ({ default: m.MarketPage }))
+)
+const MakerPage = React.lazy(() =>
+  import("@/pages/maker-page").then((m) => ({ default: m.MakerPage }))
+)
+const SettingsPage = React.lazy(() =>
+  import("@/pages/settings-page").then((m) => ({ default: m.SettingsPage }))
+)
 
 /** 路由：page + 可选参数（角色详情钻取带 characterId；设置页可指定分区） */
 interface Route {
@@ -42,6 +58,12 @@ export function App() {
   React.useEffect(() => {
     void useTomoStore.getState().hydrate().catch(toastError("加载当前 Agent"))
   }, [])
+
+  // 全局设置推送单点订阅：托盘/聊天窗修改静音或外观时同步 store，各页面直接复用
+  React.useEffect(
+    () => backend().onSettingsChanged((v) => useTomoStore.getState().setSettings(v)),
+    []
+  )
 
   // 侧边栏切换 Agent 时，详情页仍显示旧 Agent 的角色会造成错乱——退回角色管理
   //（render 期间调整 state：react 规则禁止在 effect 里同步 setState）
@@ -104,39 +126,41 @@ export function App() {
 
   return (
     <TooltipProvider>
-      {route.page === "settings" ? (
-        <SettingsPage
-          // 从聊天页再次跳转分区时重挂载，让 initialSection 生效
-          key={route.settingsSection ?? "general"}
-          initialSection={route.settingsSection ?? "general"}
-          onBack={() => setRoute(previousRouteRef.current)}
-        />
-      ) : (
-        <AppShell page={route.page} onNavigate={(p) => navigate(p)}>
-          {route.page === "status" && <StatusPage />}
-          {route.page === "character-detail" && route.characterId !== null && (
-            <CharacterDetailPage
-              characterId={route.characterId}
-              onBack={() => navigate("characters")}
-              onOpenSettings={(section) =>
-                setRoute({
-                  page: "settings",
-                  characterId: null,
-                  settingsSection: section,
-                })
-              }
-            />
-          )}
-          {route.page === "characters" && (
-            <CharactersPage
-              onEditCharacter={(id) => navigate("character-detail", id)}
-            />
-          )}
-          {route.page === "stats" && <StatsPage />}
-          {route.page === "market" && <MarketPage />}
-          {route.page === "maker" && <MakerPage />}
-        </AppShell>
-      )}
+      <React.Suspense fallback={null}>
+        {route.page === "settings" ? (
+          <SettingsPage
+            // 从聊天页再次跳转分区时重挂载，让 initialSection 生效
+            key={route.settingsSection ?? "general"}
+            initialSection={route.settingsSection ?? "general"}
+            onBack={() => setRoute(previousRouteRef.current)}
+          />
+        ) : (
+          <AppShell page={route.page} onNavigate={(p) => navigate(p)}>
+            {route.page === "status" && <StatusPage />}
+            {route.page === "character-detail" && route.characterId !== null && (
+              <CharacterDetailPage
+                characterId={route.characterId}
+                onBack={() => navigate("characters")}
+                onOpenSettings={(section) =>
+                  setRoute({
+                    page: "settings",
+                    characterId: null,
+                    settingsSection: section,
+                  })
+                }
+              />
+            )}
+            {route.page === "characters" && (
+              <CharactersPage
+                onEditCharacter={(id) => navigate("character-detail", id)}
+              />
+            )}
+            {route.page === "stats" && <StatsPage />}
+            {route.page === "market" && <MarketPage />}
+            {route.page === "maker" && <MakerPage />}
+          </AppShell>
+        )}
+      </React.Suspense>
       <UpdateDialog />
       <AppToaster />
     </TooltipProvider>

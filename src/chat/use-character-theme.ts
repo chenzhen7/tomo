@@ -1,7 +1,5 @@
 import * as React from "react"
 
-import { loadPetSheet } from "@/lib/pet-sheet"
-
 import {
   DEFAULT_CHARACTER_THEME,
   characterThemeVars,
@@ -10,10 +8,10 @@ import {
 } from "./character-theme"
 
 /**
- * 采样画布只有 128×128，没必要为它解整张图集：1536 是图集基准分辨率（单帧 192px），
- * 缩到 128 后取色与整图几乎无差别；本机 4608×5616 的图集因此少解 9 倍像素、约 100MB 内存。
+ * 采样画布只有 128×128，直接按 128px 解码并在采样后立即 close()：
+ * 不进 `pet-sheet` 缓存，避免为了 16 字节主题色永久钉住 11.5 MB 位图。
  */
-const SAMPLE_DECODE_WIDTH = 1536
+const SAMPLE_DECODE_WIDTH = 128
 
 /**
  * 同一个图集只采样一次：采样要额外解一次带 CORS 的图，切会话/重开聊天页都不该重复付这份成本。
@@ -31,16 +29,30 @@ function loadCoverImage(url: string): Promise<HTMLImageElement> {
   })
 }
 
+async function sampleSheetTheme(url: string): Promise<CharacterTheme | null> {
+  const response = await fetch(url)
+  if (!response.ok) {
+    throw new Error(`宠物图集加载失败（HTTP ${response.status}）：${url}`)
+  }
+  const blob = await response.blob()
+  const bitmap = await createImageBitmap(blob, {
+    resizeWidth: SAMPLE_DECODE_WIDTH,
+    resizeQuality: "medium",
+  })
+  try {
+    return sampleCharacterTheme(bitmap)
+  } finally {
+    bitmap.close()
+  }
+}
+
 function themeOf(sourceUrl: string, isCover: boolean): Promise<CharacterTheme | null> {
   const cached = cache.get(sourceUrl)
   if (cached) return cached
   const task = (
     isCover
       ? loadCoverImage(sourceUrl).then((img) => sampleCharacterTheme(img))
-      : loadPetSheet(sourceUrl, "sheet", {
-          pixelAccess: true,
-          decodeWidth: SAMPLE_DECODE_WIDTH,
-        }).then((sheet) => sampleCharacterTheme(sheet.image))
+      : sampleSheetTheme(sourceUrl)
   ).catch((err: unknown) => {
     cache.delete(sourceUrl)
     throw err

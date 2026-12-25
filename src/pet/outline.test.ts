@@ -45,4 +45,9 @@ describe("outlineOffsets", () => {
       }
     }
   })
+
+  it("相同半径复用缓存数组，避免每帧重复分配", () => {
+    expect(outlineOffsets(2)).toBe(outlineOffsets(2))
+    expect(outlineOffsets(2)).not.toBe(outlineOffsets(3))
+  })
 })

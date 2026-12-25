@@ -23,7 +23,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { backend, toastError } from "@/lib/backend"
 import type { CharacterCardInfo, CharactersView, SettingsView } from "@/lib/types"
-import { useCurrentAgent } from "@/lib/tomo-store"
+import { useCurrentAgent, useTomoStore } from "@/lib/tomo-store"
 
 type SettingsNotice = {
   text: string
@@ -78,8 +78,9 @@ export function CharactersPage({
   onEditCharacter: (characterId: number) => void
 }) {
   const currentAgent = useCurrentAgent()
+  const settings = useTomoStore((s) => s.settings)
+  const setSettings = useTomoStore((s) => s.setSettings)
   const [view, setView] = React.useState<CharactersView | null>(null)
-  const [settings, setSettings] = React.useState<SettingsView | null>(null)
   const [createOpen, setCreateOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
   const [deleteTarget, setDeleteTarget] = React.useState<CharacterCardInfo | null>(
@@ -102,20 +103,6 @@ export function CharactersPage({
     }
   }, [])
 
-  React.useEffect(() => {
-    let cancelled = false
-    void backend()
-      .getSettingsView()
-      .then((v) => {
-        if (!cancelled) setSettings(v)
-      })
-      .catch(toastError("加载全局设置"))
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  React.useEffect(() => backend().onSettingsChanged(setSettings), [])
   // 托盘/桌宠右键的「停用桌宠」在管理界面之外改激活指针，靠这条推送让徽章跟上
   React.useEffect(() => backend().onCharactersChanged(setView), [])
 
@@ -169,9 +156,10 @@ export function CharactersPage({
     if (target.unmute) {
       void backend()
         .setGuard({ muted: false })
-        .then((guard) =>
-          setSettings((prev) => (prev ? { ...prev, guard } : prev))
-        )
+        .then((guard) => {
+          const prev = useTomoStore.getState().settings
+          if (prev) setSettings({ ...prev, guard })
+        })
         .catch(toastError("开启事件语音"))
     }
     if (target.showPet) {

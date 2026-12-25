@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm"
 
 import {
   isMessageData,
@@ -76,6 +76,17 @@ export class MessageRepository extends BaseRepository {
       .select()
       .from(messages)
       .where(eq(messages.sessionId, sessionId))
+      .orderBy(asc(messages.seq))
+      .all()
+      .map(toRow)
+  }
+
+  /** 会话内 seq >= fromSeq 的消息（按 seq 升序），避免加载摘要锚点之前的旧历史 */
+  listFrom(sessionId: number, fromSeq: number): MessageRow[] {
+    return this.db
+      .select()
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), gte(messages.seq, fromSeq)))
       .orderBy(asc(messages.seq))
       .all()
       .map(toRow)

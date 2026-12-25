@@ -124,22 +124,32 @@ export function createPetToolbar(deps: {
   const buttons = [chat, hidePet, sound, closePet]
 
   function updateSettings(next: PetToolbarSettings) {
-    settings = next
-    element.dataset.position = next.position
-    element.setAttribute(
-      "aria-orientation",
-      next.position === "bottom" ? "horizontal" : "vertical"
-    )
-    element.style.setProperty("--pet-toolbar-height", `${element.offsetHeight}px`)
-    const update = (button: HTMLButtonElement, label: string, off: boolean) => {
-      button.dataset.label = label
-      button.setAttribute("aria-label", label)
-      button.setAttribute("aria-pressed", String(off))
+    if (
+      settings &&
+      settings.position === next.position &&
+      settings.muted === next.muted
+    ) {
+      return
     }
-    update(sound, next.muted ? "开启声音" : "关闭声音", next.muted)
-    sound.replaceChildren(
-      iconElement(next.muted ? VolumeOffIcon : VolumeHighIcon)
-    )
+    const prev = settings
+    settings = next
+    if (!prev || prev.position !== next.position) {
+      element.dataset.position = next.position
+      element.setAttribute(
+        "aria-orientation",
+        next.position === "bottom" ? "horizontal" : "vertical"
+      )
+      element.style.setProperty("--pet-toolbar-height", `${element.offsetHeight}px`)
+    }
+    if (!prev || prev.muted !== next.muted) {
+      const label = next.muted ? "开启声音" : "关闭声音"
+      sound.dataset.label = label
+      sound.setAttribute("aria-label", label)
+      sound.setAttribute("aria-pressed", String(next.muted))
+      sound.replaceChildren(
+        iconElement(next.muted ? VolumeOffIcon : VolumeHighIcon)
+      )
+    }
     deps.onVisibilityChange()
   }
 
@@ -166,12 +176,14 @@ export function createPetToolbar(deps: {
   return {
     updateSettings,
     hitTest,
-    updatePointer(overPet: boolean, x: number, y: number) {
-      over = overPet || hitTest(x, y)
+    updatePointer(overPet: boolean, x: number, y: number): boolean {
+      const overToolbar = hitTest(x, y)
+      over = overPet || overToolbar
       if (over && settings) {
         cancelHide()
         setVisible(true)
       } else scheduleHide()
+      return overToolbar
     },
     leave() {
       over = false
