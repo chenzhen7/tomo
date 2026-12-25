@@ -58,7 +58,7 @@
     "concurrently": "^10.0.5",
     "country-flag-icons": "^1.6.20",
     "drizzle-orm": "^0.45.2",
-    "electron": "^43.4.0",
+    "electron": "^44.13.3",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "eslint": "^10",

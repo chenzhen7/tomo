@@ -1,6 +1,6 @@
 import path from "node:path"
 
-import { app, BrowserWindow, ipcMain, screen } from "electron"
+import { app, BrowserWindow, ipcMain, powerMonitor, screen } from "electron"
 
 import {
   DEFAULT_PET_SCALE,
@@ -22,10 +22,12 @@ import type { SettingsRepository } from "../database/repository/SettingsReposito
 import { IPC } from "../ipc-channels"
 
 /**
- * 显示模式变化后等系统稳定再重建窗口：独占全屏游戏启动/退出会连着发多次
- * display-metrics-changed（分辨率、工作区、刷新率各算一次），逐次重建等于闪几次。
+ * 显示/会话/电源状态变化后等系统稳定再重建窗口：独占全屏切换、显示器热插拔、
+ * 锁屏解锁与休眠唤醒往往连发多次事件，防抖合并为一次重建避免闪烁。
  */
-const DISPLAY_CHANGE_SETTLE_MS = 800
+const REBUILD_SETTLE_MS = 800
+/** 仅在光标悬停于宠物/操作栏期间轮询窗口边界，防止系统漏发 mouseleave 导致桌面被长期遮挡 */
+const HOVER_WATCH_MS = 120
 
 /**
  * 桌面宠物窗口：透明/无边框/置顶/不抢焦点/不进任务栏。
@@ -62,8 +64,12 @@ export class PetWindow {
   private debug: boolean
   private settings: SettingsRepository
   private scale = DEFAULT_PET_SCALE
-  /** 显示模式变化的防抖定时器：到点销毁重建窗口（原因见 handleDisplayMetricsChanged） */
-  private displayChangeTimer: ReturnType<typeof setTimeout> | null = null
+  /** 主进程侧记录的当前可交互状态，避免与渲染进程/系统窗口样式漂移 */
+  private interactive = false
+  /** 仅 interactive=true 时启动的轻量边界看门狗，未悬停时为 null（零开销） */
+  private hoverWatchTimer: ReturnType<typeof setInterval> | null = null
+  /** 显示/电源/渲染进程异常后的防抖重建定时器 */
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null
   private lastToolbarSettings: PetToolbarSettings | null = null
 
   constructor(
@@ -109,26 +115,32 @@ export class PetWindow {
     // 只注册一次：窗口会随角色激活/停用反复建了又销毁（见 hide()），
     // 放在 ensureWindow 里会随建窗次数叠加监听器
     this.registerIpc()
-    screen.on("display-metrics-changed", this.handleDisplayMetricsChanged)
+    screen.on("display-metrics-changed", this.handleDisplayChange)
+    screen.on("display-added", this.handleDisplayChange)
+    screen.on("display-removed", this.handleDisplayChange)
+    powerMonitor.on("unlock-screen", this.handleSessionResume)
+    powerMonitor.on("resume", this.handleSessionResume)
   }
 
+  private handleDisplayChange = () => this.scheduleRebuild("显示配置变化")
+  private handleSessionResume = () => this.scheduleRebuild("系统解锁或唤醒")
+
   /**
-   * 独占全屏游戏切换分辨率/刷新率时，Windows 会把透明置顶窗隐藏、退出后再恢复；
-   * Electron 43 会从此卡在切换前的输入状态（hover 照常、点击无响应——
-   * electron#49982 / #48035 / #51521，与 hide() 注释是同一类问题）。销毁重建是
-   * 已验证的恢复方式，也与用户手动「关/开桌宠」等价。
+   * 锁屏解锁、休眠唤醒、全屏切换或显示器热插拔时，Windows 会隐藏/恢复透明置顶窗
+   * 并重建或重挂 DWM/渲染子窗口；防抖后销毁重建可彻底重置窗口样式与鼠标转发状态，
+   * 与用户手动「关/开桌宠」等价。
    */
-  private handleDisplayMetricsChanged = () => {
+  private scheduleRebuild(reason: string) {
     if (!this.win || !this.currentSource) return
-    if (this.displayChangeTimer !== null) clearTimeout(this.displayChangeTimer)
-    this.displayChangeTimer = setTimeout(() => {
-      this.displayChangeTimer = null
+    if (this.rebuildTimer !== null) clearTimeout(this.rebuildTimer)
+    this.rebuildTimer = setTimeout(() => {
+      this.rebuildTimer = null
       const source = this.currentSource
       if (!source || !this.win) return
-      console.log("[tomo] 显示模式变化，重建宠物窗口以恢复输入")
+      console.log(`[tomo] ${reason}，重建宠物窗口以恢复输入`)
       this.hide()
       this.applySource(source)
-    }, DISPLAY_CHANGE_SETTLE_MS)
+    }, REBUILD_SETTLE_MS)
   }
 
   /**
@@ -311,17 +323,17 @@ export class PetWindow {
   /**
    * 「没有宠物」= 没有窗口：**销毁**，不 hide。
    *
-   * hide→showInactive 会让 Electron 把窗口样式缓存快照成「隐藏那一刻的值」，而宠物是从穿透态
-   * 被隐藏的——此后 `setIgnoreMouseEvents(false)` 再也改不回来，症状是动画照常、mousemove 照常，
-   * 但点击全穿透、拖不动（Electron 43 未修：electron#49982 / #48035 / #51521，重做版 #52633 未合）。
-   * 销毁重建让鼠标状态由构造建立，即「第一次激活一定能拖」的那个条件。
+   * 透明穿透窗反复 hide→showInactive 容易让系统/DWM 残留隐藏前的鼠标穿透或层级状态；
+   * 直接销毁重建让窗口样式与鼠标转发从干净初始态建立，保证每次启用都可正常交互。
    */
   private hide() {
     // 宠物被关闭后，防抖中的重建不能再把它拉回来
-    if (this.displayChangeTimer !== null) {
-      clearTimeout(this.displayChangeTimer)
-      this.displayChangeTimer = null
+    if (this.rebuildTimer !== null) {
+      clearTimeout(this.rebuildTimer)
+      this.rebuildTimer = null
     }
+    this.stopHoverWatch()
+    this.interactive = false
     this.dragging = false
     this.dragOffset = null
     this.currentSource = null
@@ -366,6 +378,8 @@ export class PetWindow {
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     win.on("closed", () => {
       if (this.generation === gen) {
+        this.stopHoverWatch()
+        this.interactive = false
         this.win = null
         this.ready = false
         this.currentSource = null
@@ -390,6 +404,13 @@ export class PetWindow {
     win.webContents.on("console-message", (_e, _level, message) =>
       console.log(`[tomo:pet] ${message}`),
     )
+    win.webContents.on("render-process-gone", (_e, details) => {
+      if (this.generation !== gen) return
+      console.error(
+        `[tomo] 宠物窗口渲染进程异常退出（${details.reason}，exitCode=${details.exitCode}），准备重建`,
+      )
+      this.scheduleRebuild("渲染进程异常")
+    })
 
     win.webContents.once("did-finish-load", () => {
       if (this.generation !== gen) return
@@ -408,6 +429,8 @@ export class PetWindow {
       // showInactive 会让 Windows 重新排一次 topmost 顺序，可能把窗口排到任务栏后面；
       // 刚显示出来的这一刻重新声明一次（原因见 raise()）
       this.raise()
+      // 页面挂载并显示完成后重新确认穿透与鼠标转发，确保底层转发钩子绑定到已就绪的窗口
+      this.applyInteractive(false)
     })
 
     if (!app.isPackaged) {
@@ -435,15 +458,78 @@ export class PetWindow {
     }
   }
 
+  private isCursorInsideWindow(): boolean {
+    if (!this.win) return false
+    const cursor = screen.getCursorScreenPoint()
+    const bounds = this.win.getBounds()
+    return (
+      cursor.x >= bounds.x &&
+      cursor.x < bounds.x + bounds.width &&
+      cursor.y >= bounds.y &&
+      cursor.y < bounds.y + bounds.height
+    )
+  }
+
+  private startHoverWatch() {
+    if (this.hoverWatchTimer !== null) return
+    this.hoverWatchTimer = setInterval(() => {
+      if (!this.win || !this.interactive) {
+        this.stopHoverWatch()
+        return
+      }
+      if (this.dragging) return
+      if (!this.isCursorInsideWindow()) {
+        this.applyInteractive(false)
+        this.send(IPC.petForceLeave, undefined)
+      }
+    }, HOVER_WATCH_MS)
+  }
+
+  private stopHoverWatch() {
+    if (this.hoverWatchTimer !== null) {
+      clearInterval(this.hoverWatchTimer)
+      this.hoverWatchTimer = null
+    }
+  }
+
+  /**
+   * 切换窗口的鼠标穿透态。
+   * 切到可交互时先 `setIgnoreMouseEvents(false)` 再 `raise()`：保证 Win32 的 `SetWindowPos`
+   * 在清除 `WS_EX_TRANSPARENT` 之后执行，顺带刷新窗口样式缓存并把操作栏抬到任务栏上方。
+   */
+  private applyInteractive(next: boolean) {
+    this.interactive = next
+    if (!this.win) {
+      this.stopHoverWatch()
+      return
+    }
+    if (next) {
+      this.win.setIgnoreMouseEvents(false)
+      this.raise()
+      this.startHoverWatch()
+    } else {
+      this.stopHoverWatch()
+      this.win.setIgnoreMouseEvents(true, { forward: true })
+    }
+  }
+
   private registerIpc() {
-    ipcMain.on(IPC.petSetInteractive, (_e, interactive: boolean) => {
-      if (!this.win) return
-      // 悬停到宠物上的这一刻，操作栏即将展开（可能在任务栏区域里）：先确保窗口还在最上层
-      if (interactive === true) this.raise()
-      // interactive=true 表示光标在宠物本体上：恢复事件接收以支持拖拽。
+    ipcMain.on(IPC.petSetInteractive, (event, interactive: boolean) => {
+      if (!this.win || event.sender !== this.win.webContents) return
       // 严格判 `=== true`：`!interactive` 对任何非布尔真值都算出 false，窗口会**永久可交互**、
       // 把桌面上的点击全吃掉——穿透是宠物的默认态，取不到值时必须落回它
-      this.win.setIgnoreMouseEvents(interactive !== true, { forward: true })
+      this.applyInteractive(interactive === true)
+    })
+    ipcMain.handle(IPC.petLeave, (event): boolean => {
+      if (!this.win || event.sender !== this.win.webContents) return true
+      if (this.dragging) return false
+      if (this.isCursorInsideWindow()) {
+        // 光标仍在窗口矩形内：属于系统误发的 mouseleave，保持并重申可交互态，避免点击穿透
+        if (this.interactive) this.win.setIgnoreMouseEvents(false)
+        return false
+      }
+      this.applyInteractive(false)
+      return true
     })
     ipcMain.on(IPC.petDragStart, (_e, p: { x: number; y: number }) => {
       if (!this.win) return

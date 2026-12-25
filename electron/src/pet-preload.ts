@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld("tomoPet", {
     ipcRenderer.invoke(IPC.petToolbarAction, action),
   setInteractive: (interactive: boolean) =>
     ipcRenderer.send(IPC.petSetInteractive, interactive),
+  leave: (): Promise<boolean> => ipcRenderer.invoke(IPC.petLeave),
+  onForceLeave: (cb: () => void) =>
+    ipcRenderer.on(IPC.petForceLeave, () => cb()),
   dragStart: (x: number, y: number) =>
     ipcRenderer.send(IPC.petDragStart, { x, y }),
   dragMove: (x: number, y: number) =>

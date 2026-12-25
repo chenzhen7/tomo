@@ -240,6 +240,10 @@ export const IPC = {
   petContextMenu: "tomo:pet-context-menu",
   petActionError: "tomo:pet-action-error",
   petSetInteractive: "tomo:pet-set-interactive",
+  /** 渲染进程收到 mouseleave 时向主进程校验光标是否真的离开窗口（过滤 Windows 误发事件） */
+  petLeave: "tomo:pet-leave",
+  /** 主进程悬停看门狗发现光标已离开窗口，通知渲染进程收起操作栏并同步穿透态 */
+  petForceLeave: "tomo:pet-force-leave",
   petDragStart: "tomo:pet-drag-start",
   petDragMove: "tomo:pet-drag-move",
   petDragEnd: "tomo:pet-drag-end",

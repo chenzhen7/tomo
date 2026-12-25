@@ -1101,6 +1101,7 @@ window.tomoPet?.onSetSource((source) => void setSource(source))
 
 let interactive = false
 let hitTestQueued = false
+let pointerSeq = 0
 let lastMouse: { x: number; y: number } | null = null
 let debugPanel: HTMLElement | null = null
 
@@ -1179,6 +1180,7 @@ function setInteractive(next: boolean) {
 }
 
 window.addEventListener("mousemove", (e) => {
+  pointerSeq++
   lastMouse = { x: e.clientX, y: e.clientY }
   if (hitTestQueued) return
   hitTestQueued = true
@@ -1207,9 +1209,43 @@ window.addEventListener("mousemove", (e) => {
 })
 
 document.documentElement.addEventListener("mouseleave", () => {
+  if (pressed || dragging) return
+  if (!interactive) {
+    lastMouse = null
+    toolbar.leave()
+    return
+  }
+  const bridge = window.tomoPet
+  if (!bridge) {
+    lastMouse = null
+    toolbar.leave()
+    setInteractive(false)
+    return
+  }
+  const seq = pointerSeq
+  void bridge
+    .leave()
+    .then((actuallyLeft) => {
+      if (!actuallyLeft || pressed || dragging) return
+      if (seq !== pointerSeq) {
+        // 校验期间鼠标又回到窗口内：主进程已切回穿透，若渲染层仍处于可交互则补发同步
+        if (interactive) bridge.setInteractive(true)
+        return
+      }
+      lastMouse = null
+      toolbar.leave()
+      interactive = false
+    })
+    .catch((err) => {
+      console.error("[pet] 校验鼠标离开窗口失败：", err)
+    })
+})
+
+window.tomoPet?.onForceLeave(() => {
+  if (pressed || dragging) return
   lastMouse = null
   toolbar.leave()
-  if (!pressed && !dragging) setInteractive(false)
+  interactive = false
 })
 
 // ---------------------------------------------------------------- 拖拽
@@ -1229,6 +1265,16 @@ function flushPendingDragMove() {
   window.tomoPet?.dragMove(p.x, p.y)
 }
 
+function cancelStalePress() {
+  if (!pressed) return
+  pressed = false
+  if (!dragging) return
+  dragging = false
+  flushPendingDragMove()
+  if (bodyMode === "petdex") schedulePetTick()
+  window.tomoPet?.dragEnd()
+}
+
 canvas.addEventListener("mousedown", (e) => {
   if (e.button !== 0) return
   if (!sheet && !activeVideo) return // 没有可碰的东西（留空态）
@@ -1243,6 +1289,11 @@ canvas.addEventListener("mousedown", (e) => {
 
 window.addEventListener("mousemove", (e) => {
   if (!pressed) return
+  // 若窗口外松手导致 mouseup 丢失，凭左键位及时复位，避免 pressed 永久卡死命中检测
+  if ((e.buttons & 1) === 0) {
+    cancelStalePress()
+    return
+  }
   if (!dragging) {
     if (Math.hypot(e.screenX - pressX, e.screenY - pressY) < DRAG_THRESHOLD_PX) return
     // 越过阈值这一刻才真的开始拖。主进程按「当前光标 − 窗口位置」算偏移，
@@ -1307,8 +1358,11 @@ window.addEventListener("mouseup", (e) => {
   window.tomoPet?.dragEnd()
 })
 
+window.addEventListener("blur", cancelStalePress)
+
 window.addEventListener("contextmenu", (e) => {
   e.preventDefault()
+  if (pressed && !dragging) pressed = false
   toolbar.hide()
   window.tomoPet?.contextMenu()
 })

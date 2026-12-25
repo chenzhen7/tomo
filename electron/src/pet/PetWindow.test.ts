@@ -4,6 +4,7 @@ import {
   BrowserWindow,
   ipcMain,
   type IpcMainEvent,
+  type IpcMainInvokeEvent,
   type Rectangle,
 } from "electron"
 
@@ -17,12 +18,17 @@ interface TestWindow {
   webContents: EventEmitter & { send: ReturnType<typeof vi.fn> }
   setBounds: ReturnType<typeof vi.fn>
   showInactive: ReturnType<typeof vi.fn>
+  setAlwaysOnTop: ReturnType<typeof vi.fn>
+  setIgnoreMouseEvents: ReturnType<typeof vi.fn>
+  moveTop: ReturnType<typeof vi.fn>
   destroyed: boolean
 }
 
 const state = vi.hoisted(() => ({
   windows: [] as TestWindow[],
   screen: null as unknown as EventEmitter,
+  powerMonitor: null as unknown as EventEmitter,
+  cursor: { x: 0, y: 0 },
 }))
 
 vi.mock("electron", async () => {
@@ -34,12 +40,16 @@ vi.mock("electron", async () => {
   const screen = Object.assign(new EventEmitter(), {
     getPrimaryDisplay: () => display,
     getDisplayNearestPoint: () => display,
+    getCursorScreenPoint: () => state.cursor,
   })
+  const powerMonitor = new EventEmitter()
   state.screen = screen
+  state.powerMonitor = powerMonitor
   return {
     app: { isPackaged: true },
     ipcMain: { on: vi.fn(), handle: vi.fn() },
     screen,
+    powerMonitor,
     BrowserWindow: class extends EventEmitter {
       bounds: Rectangle
       webContents = Object.assign(new EventEmitter(), { send: vi.fn() })
@@ -47,6 +57,9 @@ vi.mock("electron", async () => {
         this.bounds = next
       })
       showInactive = vi.fn()
+      setAlwaysOnTop = vi.fn()
+      setIgnoreMouseEvents = vi.fn()
+      moveTop = vi.fn()
       constructor(options: { width: number; height: number }) {
         super()
         this.bounds = {
@@ -60,6 +73,9 @@ vi.mock("electron", async () => {
       getPosition() {
         return [this.bounds.x, this.bounds.y]
       }
+      getBounds() {
+        return { ...this.bounds }
+      }
       /**
        * 模拟 electron#9477 的真实行为：Windows 125%/150% 缩放下，透明无边框窗口每次
        * `setPosition` 高度 +1。拖拽一旦走这个 API，用例里的窗口就会越拖越高。
@@ -67,10 +83,7 @@ vi.mock("electron", async () => {
       setPosition(x: number, y: number) {
         this.bounds = { ...this.bounds, x, y, height: this.bounds.height + 1 }
       }
-      setAlwaysOnTop() {}
       setVisibleOnAllWorkspaces() {}
-      setIgnoreMouseEvents() {}
-      moveTop() {}
       loadFile() {
         return Promise.resolve()
       }
@@ -122,19 +135,39 @@ function setup(scale = 100, withSource = true) {
   }
 }
 
-function emit(channel: string, point?: { x: number; y: number }) {
+function emit(channel: string, payload?: unknown, sender?: unknown) {
   const registration = vi
     .mocked(ipcMain.on)
     .mock.calls.find(([name]) => name === channel)
   if (!registration) throw new Error(`未注册 ${channel}`)
-  registration[1]({} as IpcMainEvent, point)
+  const event = (
+    sender !== undefined
+      ? { sender }
+      : { sender: state.windows.at(-1)?.webContents }
+  ) as unknown as IpcMainEvent
+  registration[1](event, payload)
+}
+
+function invoke(channel: string, payload?: unknown, sender?: unknown): unknown {
+  const registration = vi
+    .mocked(ipcMain.handle)
+    .mock.calls.find(([name]) => name === channel)
+  if (!registration) throw new Error(`未注册 handle ${channel}`)
+  const event = (
+    sender !== undefined
+      ? { sender }
+      : { sender: state.windows.at(-1)?.webContents }
+  ) as unknown as IpcMainInvokeEvent
+  return registration[1](event, payload)
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   state.windows.length = 0
-  // PetWindow 在构造时挂 screen 监听；不清掉会让上一个用例的实例也响应事件
+  state.cursor = { x: 0, y: 0 }
+  // PetWindow 在构造时挂 screen / powerMonitor 监听；不清掉会让上一个用例的实例也响应事件
   state.screen.removeAllListeners()
+  state.powerMonitor.removeAllListeners()
 })
 
 describe("PetWindow 展示大小", () => {
@@ -319,5 +352,144 @@ describe("显示模式变化后的窗口自愈", () => {
 
     expect(win.destroyed).toBe(true)
     expect(state.windows).toHaveLength(1)
+  })
+
+  it("锁屏解锁、休眠唤醒、显示器增删和渲染进程异常退出都会重建窗口", () => {
+    const { win: w0, ready } = setup()
+    ready()
+
+    state.powerMonitor.emit("unlock-screen")
+    vi.advanceTimersByTime(1000)
+    expect(w0.destroyed).toBe(true)
+    expect(state.windows).toHaveLength(2)
+
+    const w1 = state.windows[1]
+    w1.webContents.emit("did-finish-load")
+    state.powerMonitor.emit("resume")
+    vi.advanceTimersByTime(1000)
+    expect(w1.destroyed).toBe(true)
+    expect(state.windows).toHaveLength(3)
+
+    const w2 = state.windows[2]
+    w2.webContents.emit("did-finish-load")
+    state.screen.emit("display-added")
+    vi.advanceTimersByTime(200)
+    state.screen.emit("display-removed")
+    vi.advanceTimersByTime(1000)
+    expect(w2.destroyed).toBe(true)
+    expect(state.windows).toHaveLength(4)
+
+    const w3 = state.windows[3]
+    w3.webContents.emit("did-finish-load")
+    w3.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 })
+    vi.advanceTimersByTime(1000)
+    expect(w3.destroyed).toBe(true)
+    expect(state.windows).toHaveLength(5)
+  })
+})
+
+describe("鼠标穿透切换与误发 mouseleave 防护", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("切到可交互时先解除穿透再置顶，并在就绪显示后重新确认穿透态", () => {
+    const { win, ready } = setup()
+    ready()
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, {
+      forward: true,
+    })
+
+    win.setIgnoreMouseEvents.mockClear()
+    win.setAlwaysOnTop.mockClear()
+    win.moveTop.mockClear()
+
+    emit(IPC.petSetInteractive, true)
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(false)
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(true, "screen-saver")
+    expect(win.moveTop).toHaveBeenCalledOnce()
+    // setIgnoreMouseEvents(false) 必须在 raise() 之前执行
+    expect(win.setIgnoreMouseEvents.mock.invocationCallOrder[0]).toBeLessThan(
+      win.setAlwaysOnTop.mock.invocationCallOrder[0],
+    )
+
+    emit(IPC.petSetInteractive, false)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, {
+      forward: true,
+    })
+  })
+
+  it("忽略非当前窗口发来的 petSetInteractive", () => {
+    const { win, ready } = setup()
+    ready()
+    win.setIgnoreMouseEvents.mockClear()
+
+    emit(IPC.petSetInteractive, true, {})
+    expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+  })
+
+  it("petLeave 在光标仍位于窗口矩形内时判定为误发并保持可交互，离开窗口后才恢复穿透", () => {
+    const { win, ready } = setup()
+    ready()
+    emit(IPC.petSetInteractive, true)
+    win.setIgnoreMouseEvents.mockClear()
+
+    // 光标仍在窗口内部：误发的 mouseleave 不应切回穿透
+    state.cursor = { x: win.bounds.x + 50, y: win.bounds.y + 50 }
+    expect(invoke(IPC.petLeave)).toBe(false)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+    // 光标真正移出窗口：恢复穿透并返回 true
+    state.cursor = { x: win.bounds.x - 10, y: win.bounds.y - 10 }
+    expect(invoke(IPC.petLeave)).toBe(true)
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, {
+      forward: true,
+    })
+  })
+
+  it("悬停期间系统漏发 mouseleave 时，边界看门狗在光标移出窗口后自动恢复穿透并通知渲染进程", () => {
+    const { win, ready } = setup()
+    ready()
+    state.cursor = { x: win.bounds.x + 50, y: win.bounds.y + 50 }
+    emit(IPC.petSetInteractive, true)
+    win.setIgnoreMouseEvents.mockClear()
+    win.webContents.send.mockClear()
+
+    // 光标仍在窗口内：保持可交互
+    vi.advanceTimersByTime(300)
+    expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+
+    // 光标移出窗口但未收到 DOM mouseleave：看门狗自动收尾
+    state.cursor = { x: win.bounds.x + win.bounds.width + 20, y: win.bounds.y }
+    vi.advanceTimersByTime(200)
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true, {
+      forward: true,
+    })
+    expect(win.webContents.send).toHaveBeenCalledWith(
+      IPC.petForceLeave,
+      undefined,
+    )
+  })
+
+  it("拖拽期间光标越出窗口边界时，看门狗和 petLeave 都不会中断拖拽", () => {
+    const { win, ready } = setup()
+    ready()
+    state.cursor = { x: win.bounds.x + 50, y: win.bounds.y + 50 }
+    emit(IPC.petSetInteractive, true)
+    emit(IPC.petDragStart, { x: 550, y: 700 })
+    win.setIgnoreMouseEvents.mockClear()
+    win.webContents.send.mockClear()
+
+    state.cursor = { x: 0, y: 0 }
+    expect(invoke(IPC.petLeave)).toBe(false)
+    vi.advanceTimersByTime(500)
+    expect(win.setIgnoreMouseEvents).not.toHaveBeenCalled()
+    expect(win.webContents.send).not.toHaveBeenCalledWith(
+      IPC.petForceLeave,
+      undefined,
+    )
   })
 })

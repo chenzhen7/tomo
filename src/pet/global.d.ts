@@ -27,6 +27,10 @@ declare global {
       onOutlineStyle: (cb: (style: PetOutlineStyle) => void) => void
       toolbarAction: (action: PetToolbarAction) => Promise<PetToolbarSettings>
       setInteractive: (interactive: boolean) => void
+      /** mouseleave 时向主进程校验光标是否真的离开窗口（true = 已离开并恢复穿透） */
+      leave: () => Promise<boolean>
+      /** 主进程检测到光标离开窗口但未收到 mouseleave 时的兜底通知 */
+      onForceLeave: (cb: () => void) => void
       dragStart: (x: number, y: number) => void
       dragMove: (x: number, y: number) => void
       dragEnd: () => void
