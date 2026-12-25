@@ -80,19 +80,19 @@ export const CharacterCard = React.memo(function CharacterCard({
   // （本机 15 个角色里有 6 张 4608×5616）。进入 rootMargin 后置一次就断开，
   // 之后滚动回来直接命中 `loadPetSheet` 的模块缓存，不会重复加载
   const stageRef = React.useRef<HTMLDivElement>(null)
-  const videoRef = React.useRef<HTMLVideoElement>(null)
   const [nearView, setNearView] = React.useState(false)
-  const [inView, setInView] = React.useState(false)
+  const [previewWebm, setPreviewWebm] = React.useState(false)
   React.useEffect(() => {
     const el = stageRef.current
     if (!el) return
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries.some((e) => e.isIntersecting)
-        setInView(visible)
-        if (visible) setNearView(true)
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearView(true)
+          observer.disconnect()
+        }
       },
-      { rootMargin: "200px" }
+      { rootMargin: "200px" },
     )
     observer.observe(el)
     return () => observer.disconnect()
@@ -105,18 +105,6 @@ export const CharacterCard = React.memo(function CharacterCard({
       ? (character.petBody.states.idle?.[0]?.url ?? null)
       : null
 
-  React.useEffect(() => {
-    const video = videoRef.current
-    if (!video || !isWebm || !webmIdleUrl) return
-    if (inView) {
-      void video.play().catch((err) => {
-        console.warn("[characters] 卡片视频播放失败:", err)
-      })
-    } else {
-      video.pause()
-    }
-  }, [inView, isWebm, webmIdleUrl])
-
   // 预览解码走 tomo-res 协议；两个调用方必须用同一 decodeWidth 才能共用一个缓存键
   const sheetUrl = !isWebm && nearView ? character.petSheetUrl : null
   const { error } = usePetSheet(sheetUrl, "sheet", {
@@ -128,6 +116,18 @@ export const CharacterCard = React.memo(function CharacterCard({
   return (
     <ContextMenu>
       <ContextMenuTrigger
+        onMouseEnter={() => {
+          if (isWebm && webmIdleUrl) setPreviewWebm(true)
+        }}
+        onMouseLeave={() => setPreviewWebm(false)}
+        onFocus={() => {
+          if (isWebm && webmIdleUrl) setPreviewWebm(true)
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setPreviewWebm(false)
+          }
+        }}
         className={cn(
           "group flex flex-col overflow-hidden rounded-2xl border bg-card transition-all",
           active
@@ -201,14 +201,14 @@ export const CharacterCard = React.memo(function CharacterCard({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* 未进入视口前不挂载：挂载即触发图集/视频请求 */}
+          {/* 未进入视口前不挂载：挂载即触发图集/视频请求；WebM 默认静态封面，hover/focus 才挂载解码器 */}
           {nearView && (
             isWebm ? (
-              webmIdleUrl ? (
+              previewWebm && webmIdleUrl ? (
                 <video
-                  ref={videoRef}
                   src={webmIdleUrl}
                   poster={webmCoverUrl ?? undefined}
+                  autoPlay
                   muted
                   loop
                   playsInline
@@ -218,6 +218,8 @@ export const CharacterCard = React.memo(function CharacterCard({
                 <img
                   src={webmCoverUrl ?? undefined}
                   alt={character.name}
+                  loading="lazy"
+                  decoding="async"
                   className="mb-2 h-28 w-[103px] object-contain"
                 />
               )

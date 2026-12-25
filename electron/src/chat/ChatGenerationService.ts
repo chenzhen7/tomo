@@ -362,6 +362,10 @@ export class ChatGenerationService {
     return this.requestBySession.has(sessionId)
   }
 
+  hasActiveRuns(): boolean {
+    return this.runsByRequest.size > 0
+  }
+
   /** 流式期间读取消息用的内存覆盖；终态仍以 DB 为准 */
   streamingOverride(
     sessionId: number,

@@ -542,6 +542,11 @@ export class ChatService {
     return this.runs.isGenerating(sessionId)
   }
 
+  /** 窗口节流判断：是否有任意会话正在流式生成 */
+  hasActiveRuns(): boolean {
+    return this.runs.hasActiveRuns()
+  }
+
   // ---------------------------------------------------------------- 摘要面板
 
   getSummary(sessionId: number): SummaryPanelView {

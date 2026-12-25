@@ -307,8 +307,14 @@ const afterCharacterChange = (d: IpcDeps): CharactersView => {
 }
 
 /** 把一份角色列表推给管理窗口（只在窗口存在时发；启动早期无人接收也无妨） */
+function isVisibleWindow(win: BrowserWindow | null): win is BrowserWindow {
+  return win !== null && !win.isDestroyed() && win.isVisible()
+}
+
 function sendCharactersView(d: IpcDeps, view: CharactersView) {
-  d.getMainWindow()?.webContents.send(IPC.charactersChanged, view)
+  const win = d.getMainWindow()
+  if (!isVisibleWindow(win)) return
+  win.webContents.send(IPC.charactersChanged, view)
 }
 
 function buildRuntime(d: IpcDeps): RuntimeInfo {
@@ -351,9 +357,11 @@ const buildSettingsView = (d: IpcDeps): SettingsView => {
 }
 
 export function registerIpc(d: IpcDeps) {
-  /** 运行时数据推送：事件到达 / 播放开始结束时调用 */
+  /** 运行时数据推送：事件到达 / 播放开始结束时调用（管理窗隐藏时跳过，show 时补刷） */
   const broadcastRuntime = () => {
-    d.getMainWindow()?.webContents.send(IPC.runtimeChanged, buildRuntime(d))
+    const win = d.getMainWindow()
+    if (!isVisibleWindow(win)) return
+    win.webContents.send(IPC.runtimeChanged, buildRuntime(d))
   }
 
   // ---- 页面视图拉取 ----
@@ -977,9 +985,12 @@ export function registerIpc(d: IpcDeps) {
   /**
    * 设置项推送：托盘能在管理界面开着的时候改静音，不推的话设置页会停在旧值上。
    * 推的是**整份视图**而不是某个字段——消费方只需替换，不必自己拼差异。
+   * 窗口隐藏时跳过，恢复显示时由主进程补刷。
    */
   const broadcastSettings = () => {
-    d.getMainWindow()?.webContents.send(IPC.settingsChanged, buildSettingsView(d))
+    const win = d.getMainWindow()
+    if (!isVisibleWindow(win)) return
+    win.webContents.send(IPC.settingsChanged, buildSettingsView(d))
   }
 
   app.on("before-quit", () => d.server.stop())

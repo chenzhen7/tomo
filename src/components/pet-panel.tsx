@@ -20,6 +20,7 @@ import {
   PET_STATE_ROWS,
   WEBM_ALL_STATES,
   WEBM_STATE_LABEL,
+  deriveSheetGeometry,
   webmSemanticPetState,
   stateDurationMs,
   type PetState,
@@ -41,6 +42,9 @@ import {
  * ——`pet.json` + `spritesheet.(webp|png)` 两个文件，名字与位置都由 PetDex 钉死
  * （`CharacterBodyService` 也只认这两个）。
  */
+/** 与 CharacterDetailPage 共用同一限宽解码键，原始宽高改由主进程文件头元数据提供 */
+const DETAIL_SHEET_WIDTH = 2304
+
 const BODY_SOURCE = "PetDex 标准包"
 
 const KIND_LABEL: Record<PetStateKind, string> = {
@@ -73,9 +77,12 @@ export function PetPanel({
   const [webmVariant, setWebmVariant] = React.useState(0)
 
   const webmBody = character.petBody?.kind === "webm" ? character.petBody : null
+  const petdexMeta = character.petBody?.kind === "petdex" ? character.petBody.meta : undefined
   const sheetUrl = webmBody ? null : character.petSheetUrl
-  // 规格与预览吃的是同一份 sheet，确保数字与画面一致
-  const { sheet, error } = usePetSheet(sheetUrl)
+  // 预览与详情页共用限宽缓存条目；规格栏优先读取主进程探测的原始宽高
+  const { sheet, error } = usePetSheet(sheetUrl, "sheet", {
+    decodeWidth: DETAIL_SHEET_WIDTH,
+  })
   const status = webmBody ? "ready" : sheetStateOf(sheetUrl, sheet, error)
   const hasBody = character.hasBody
 
@@ -121,6 +128,13 @@ export function PetPanel({
       : null
 
   // 解出来才有得报，坏图时整块不出现（几何算不出来正是坏图的定义）
+  const rawMetaGeo = petdexMeta
+    ? deriveSheetGeometry(petdexMeta.width, petdexMeta.height)
+    : null
+  const specWidth = rawMetaGeo && petdexMeta ? petdexMeta.width : sheet?.width ?? 0
+  const specHeight = rawMetaGeo && petdexMeta ? petdexMeta.height : sheet?.height ?? 0
+  const specGeo = rawMetaGeo ?? sheet?.geo ?? null
+
   const spec = webmBody
     ? [
         {
@@ -136,11 +150,11 @@ export function PetPanel({
         },
         { label: "包格式", value: "tomo-webm" },
       ]
-    : sheet
+    : sheet && specGeo
       ? [
-          { label: "图集尺寸", value: `${sheet.width} × ${sheet.height}` },
-          { label: "网格布局", value: `${PET_SHEET_COLUMNS} 列 × ${sheet.geo.rows} 行` },
-          { label: "单帧尺寸", value: `${sheet.geo.frameW} × ${sheet.geo.frameH}` },
+          { label: "图集尺寸", value: `${specWidth} × ${specHeight}` },
+          { label: "网格布局", value: `${PET_SHEET_COLUMNS} 列 × ${specGeo.rows} 行` },
+          { label: "单帧尺寸", value: `${specGeo.frameW} × ${specGeo.frameH}` },
           { label: "包格式", value: BODY_SOURCE },
         ]
       : null
@@ -206,6 +220,7 @@ export function PetPanel({
                 name={character.name}
                 state={previewState}
                 animate
+                decodeWidth={DETAIL_SHEET_WIDTH}
                 className="aspect-[12/13] h-56"
               />
             )}

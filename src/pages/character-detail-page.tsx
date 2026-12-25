@@ -125,6 +125,9 @@ interface ExportCheck {
   tab: DetailTab
 }
 
+/** 详情页与大预览共享的限宽解码尺寸（与 EmptyHero 一致），避免重复解码 4608px 整图 */
+const DETAIL_SHEET_WIDTH = 2304
+
 /**
  * 角色详情页（角色管理页「角色详情」钻取进入，不在侧边栏）。
  *
@@ -167,9 +170,11 @@ export function CharacterDetailPage({
    * 图集解码结果，供 Hero 异常提示与导出前置检查判「这张图集能不能渲染」。
    *
    * 必须在下面两个提前 return **之前**调用（hook 不能有条件）。`PetPanel` 里也有一份
-   * 同样的调用——不重复解码：`loadPetSheet` 按「形状 + URL」缓存同一个 promise。
+   * 同样的调用——不重复解码：`loadPetSheet` 按「形状 + URL + decodeWidth」缓存同一个条目。
    */
-  const petSheet = usePetSheet(view?.character.petSheetUrl ?? null)
+  const petSheet = usePetSheet(view?.character.petSheetUrl ?? null, "sheet", {
+    decodeWidth: DETAIL_SHEET_WIDTH,
+  })
 
   /** 语音面板的「管理模型…」出口指向设置页；工厂依赖父级回调，保持引用稳定 */
   const voiceApi = React.useMemo(
@@ -589,6 +594,7 @@ export function CharacterDetailPage({
                 sheetUrl={character.petSheetUrl}
                 name={character.name}
                 animate={character.hasBody && !petBroken}
+                decodeWidth={DETAIL_SHEET_WIDTH}
                 className={
                   character.hasBody && !petBroken
                     ? "mb-1 h-14 w-[52px]"

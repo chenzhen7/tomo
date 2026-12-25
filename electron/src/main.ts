@@ -131,13 +131,19 @@ let START_HIDDEN = false
 CharacterFileProtocol.registerScheme()
 
 let mainWindow: BrowserWindow | null = null
+let mainWindowReady = false
+let mainWindowLoadPromise: Promise<void> | null = null
+let ensureMainWindowImpl: (() => void) | null = null
 /** 闸门拦截后置为 true：UpdateService 进入强制更新模式 */
 let updateForced = false
 /** true 时窗口的 close 不再被拦成 hide——退出流程必须能真的关窗（决策 35） */
 let isQuitting = false
+/** 托盘可用时应用应常驻后台：--hidden 尚未创建管理窗时销毁空闲小窗不能触发退出 */
+let hasTray = false
 
-/** 把管理界面叫回来：托盘、Dock、第二次启动都走它 */
+/** 把管理界面叫回来：托盘、Dock、第二次启动都走它；--hidden 启动时按需懒创建 */
 function showMainWindow() {
+  if (!mainWindow) ensureMainWindowImpl?.()
   if (!mainWindow) return
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
@@ -278,9 +284,11 @@ async function boot() {
   })
   // 聊天窗口先建（按需创建 BrowserWindow）；ChatService 的流事件全部推给它，
   // 窗口不存在时 ChatWindow.send 自动丢弃，生成内容仍由生成流水线落库
+  let isChatBusy = () => false
   const chatWindow = new ChatWindow({
     settings,
     isQuitting: () => isQuitting,
+    isBusy: () => isChatBusy(),
   })
   emitChatStream = (event) => chatWindow.send(event)
   // 工作快照：内存态，只由事件总线在「当前 Agent」门控之后喂入（切换 Agent 时 reset）
@@ -350,6 +358,7 @@ async function boot() {
     emit: (event) => chatWindow.sendCall(event),
   })
   const calls = callService
+  isChatBusy = () => chatService.hasActiveRuns() || calls.isActive()
   const interrupted = chatService.recoverInterrupted()
   if (interrupted > 0) {
     console.warn(`[chat] 已把 ${interrupted} 条遗留 streaming 消息标记为 failed`)
@@ -988,42 +997,99 @@ async function boot() {
   // 无边框不透明窗口：标题栏自绘（见 window-chrome.ts）。
   // Windows 的 DWM 阴影由 WS_THICKFRAME 提供，所以 thickFrame 与 resizable
   // 都必须为 true——关闭任意一个阴影都会消失，边缘缩放也一并交给系统。
-  // backgroundColor 只在首帧绘制前露一下，取暗色主题的底色，避免启动闪白
-  mainWindow = new BrowserWindow({
-    width: 1120,
-    height: 760,
-    minWidth: 800,
-    minHeight: 560,
-    title: "tomo",
-    // 登录自启只起托盘与宠物，避免干扰用户登录后的操作。
-    show: !START_HIDDEN,
-    frame: false,
-    transparent: false,
-    backgroundColor: "#1c1c1c",
-    thickFrame: true,
-    resizable: true,
-    maximizable: false,
-    fullscreenable: false,
-    // 窗口/任务栏图标：build/ 同时是 electron-builder 的 buildResources，打包时把 icon.ico 收进 files 供运行时加载
-    icon: path.join(__dirname, "../build/icon.ico"),
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  })
-  attachWindowChrome(mainWindow)
-  // 管理页里的外链（如厂商控制台）交给系统浏览器；应用内不允许新开窗口
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    openExternalHttpUrl(url)
-    return { action: "deny" }
-  })
-  mainWindow.on("closed", () => (mainWindow = null))
+  // backgroundColor 只在首帧绘制前露一下，取暗色主题的底色，避免启动闪白。
+  // 登录自启（--hidden）时延迟到用户首次打开管理窗才创建，避免后台白占 80–150 MB。
+  const createMainWindow = (showOnCreate: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) return mainWindow
+    const win = new BrowserWindow({
+      width: 1120,
+      height: 760,
+      minWidth: 800,
+      minHeight: 560,
+      title: "tomo",
+      show: showOnCreate,
+      frame: false,
+      transparent: false,
+      backgroundColor: "#1c1c1c",
+      thickFrame: true,
+      resizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      // 窗口/任务栏图标：build/ 同时是 electron-builder 的 buildResources，打包时把 icon.ico 收进 files 供运行时加载
+      icon: path.join(__dirname, "../build/icon.ico"),
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: path.join(__dirname, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    })
+    mainWindow = win
+    mainWindowReady = false
+    attachWindowChrome(win)
+    // 管理页里的外链（如厂商控制台）交给系统浏览器；应用内不允许新开窗口
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      openExternalHttpUrl(url)
+      return { action: "deny" }
+    })
+    win.webContents.once("did-finish-load", () => {
+      if (mainWindow !== win) return
+      mainWindowReady = true
+    })
+    // 隐藏期间跳过了广播，恢复显示时补刷最新快照
+    win.on("show", () => {
+      if (!mainWindowReady || mainWindow !== win) return
+      broadcastRuntime()
+      broadcastSettings()
+      broadcastCharacters()
+    })
+    win.on("closed", () => {
+      if (mainWindow === win) {
+        mainWindow = null
+        mainWindowReady = false
+        mainWindowLoadPromise = null
+      }
+    })
+    // 「关窗口 = 收进托盘」而不是退出（决策 35）：2.0 的定位是宠物常驻，配置窗口关掉
+    // 不该把宠物一起带走。真退出只走托盘菜单的「退出」（或托盘建不起来时的降落伞）
+    win.on("close", (e) => {
+      if (isQuitting || !tray || mainWindow !== win) return
+      e.preventDefault()
+      win.hide()
+      if (!trayNoticeShown) {
+        trayNoticeShown = true
+        tray.notifyBackgrounded()
+      }
+    })
+    mainWindowLoadPromise = (async () => {
+      if (!app.isPackaged) {
+        const ready = await waitForDevServer(DEV_SERVER_URL)
+        if (!ready) {
+          console.error(`[tomo] dev server 未就绪: ${DEV_SERVER_URL}`)
+          app.quit()
+          return
+        }
+        if (win.isDestroyed()) return
+        await win.loadURL(DEV_SERVER_URL)
+        // 开发环境默认打开控制台（detach 模式避免挤占窗口布局）
+        if (showOnCreate && !win.isDestroyed()) {
+          win.webContents.openDevTools({ mode: "detach" })
+        }
+      } else {
+        await win.loadFile(path.join(__dirname, "../dist/index.html"))
+      }
+    })().catch((err: unknown) => {
+      console.error("[tomo] 管理窗口加载失败：", err)
+    })
+    return win
+  }
+  ensureMainWindowImpl = () => {
+    createMainWindow(true)
+  }
 
   // 系统托盘：关窗口的回头路，也是「收进托盘」这个语义的落点。
   // 建不起来（图标缺失等）就**不能**再让窗口"收起"——那会造出一个既看不见又退不掉的
-  // 后台进程（关掉窗口后既没有托盘可点，也没有窗口可关）。此时下面的 close 处理器
+  // 后台进程（关掉窗口后既没有托盘可点，也没有窗口可关）。此时上面的 close 处理器
   // 直接放行，由 window-all-closed 正常退出
   try {
     tray = new TomoTray({
@@ -1053,37 +1119,16 @@ async function boot() {
   } catch (e) {
     console.error("[tomo] 托盘创建失败，关闭窗口将直接退出应用：", e)
     tray = null
-    // 登录自启时窗口本来是隐藏的；没有托盘就没有任何入口能把它叫出来
-    if (START_HIDDEN) mainWindow.show()
   }
-
-  // 「关窗口 = 收进托盘」而不是退出（决策 35）：2.0 的定位是宠物常驻，配置窗口关掉
-  // 不该把宠物一起带走。真退出只走托盘菜单的「退出」（或托盘建不起来时的降落伞）
-  mainWindow.on("close", (e) => {
-    if (isQuitting || !tray || !mainWindow) return
-    e.preventDefault()
-    mainWindow.hide()
-    if (!trayNoticeShown) {
-      trayNoticeShown = true
-      tray.notifyBackgrounded()
-    }
-  })
+  hasTray = tray !== null
 
   // 桌面宠物窗口（2.0）：置顶、穿透，三道门全过才显示（决策 7/19/37）
   refreshPet()
 
-  if (!app.isPackaged) {
-    const ready = await waitForDevServer(DEV_SERVER_URL)
-    if (!ready) {
-      console.error(`[tomo] dev server 未就绪: ${DEV_SERVER_URL}`)
-      app.quit()
-      return
-    }
-    await mainWindow.loadURL(DEV_SERVER_URL)
-    // 开发环境默认打开控制台（detach 模式避免挤占窗口布局）
-    if (!START_HIDDEN) mainWindow.webContents.openDevTools({ mode: "detach" })
-  } else {
-    await mainWindow.loadFile(path.join(__dirname, "../dist/index.html"))
+  // 正常启动或托盘创建失败（无入口唤回窗口）时才立即建管理窗；--hidden 跳过渲染进程创建
+  if (!START_HIDDEN || !tray) {
+    createMainWindow(true)
+    await mainWindowLoadPromise
   }
 
   // 启动时检查一次更新（闸门已通过；非强制静默、强制走原生弹窗流程）
@@ -1165,6 +1210,6 @@ if (!gotTheLock) {
    * 那时 close 不被拦截，窗口真的关得掉，这里负责把进程也带走。
    */
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") app.quit()
+    if (process.platform !== "darwin" && !hasTray) app.quit()
   })
 }

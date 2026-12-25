@@ -18,6 +18,9 @@ interface PlayRequest {
   owner: AudioOwner
 }
 
+/** 空闲 5 分钟后销毁隐藏播放窗口以释放渲染进程内存 */
+const PLAYER_IDLE_DESTROY_MS = 5 * 60 * 1000
+
 /**
  * 音频播放：隐藏 BrowserWindow + Web Audio（零原生音频依赖）。
  * 文件访问走 CharacterFileProtocol 的 tomo-res:// 通道（本类不再自己注册协议）；
@@ -31,12 +34,36 @@ export class AudioPlayer {
   playing = false
   private currentId = 0
   private owner: AudioOwner | null = null
+  private idleDestroyTimer: ReturnType<typeof setTimeout> | null = null
   private onStateChange: () => void
   /** 快速聊天的语音被其他通道（试听等）抢占时回调；play() 内部替换不会给旧片段发 ended */
   private onQuickPreempted: (() => void) | null = null
 
   constructor(onStateChange: () => void) {
     this.onStateChange = onStateChange
+  }
+
+  private clearIdleDestroy() {
+    if (this.idleDestroyTimer !== null) {
+      clearTimeout(this.idleDestroyTimer)
+      this.idleDestroyTimer = null
+    }
+  }
+
+  private scheduleIdleDestroy() {
+    this.clearIdleDestroy()
+    if (!this.win || this.win.isDestroyed() || this.playing || this.pending.length > 0) return
+    this.idleDestroyTimer = setTimeout(() => {
+      this.idleDestroyTimer = null
+      if (
+        this.win &&
+        !this.win.isDestroyed() &&
+        !this.playing &&
+        this.pending.length === 0
+      ) {
+        this.win.destroy()
+      }
+    }, PLAYER_IDLE_DESTROY_MS)
   }
 
   setQuickPreemptedHandler(handler: (() => void) | null) {
@@ -48,6 +75,7 @@ export class AudioPlayer {
   }
 
   private async ensureWindow() {
+    this.clearIdleDestroy()
     if (this.win) return
     this.win = new BrowserWindow({
       show: false,
@@ -63,6 +91,7 @@ export class AudioPlayer {
       },
     })
     this.win.on("closed", () => {
+      this.clearIdleDestroy()
       this.win = null
       this.ready = false
       this.playing = false
@@ -75,14 +104,20 @@ export class AudioPlayer {
     }
   }
 
-  /** player-preload 握手后调用：补发排队请求 */
+  /** player-preload 握手后调用：只派发最后一条排队请求，避免前序请求被立刻覆盖并多发广播 */
   markReady() {
     this.ready = true
     const pending = this.pending.splice(0)
-    for (const p of pending) this.sendPlay(p)
+    const last = pending[pending.length - 1]
+    if (last) {
+      this.sendPlay(last)
+    } else if (!this.playing) {
+      this.scheduleIdleDestroy()
+    }
   }
 
   play(url: string, volume: number, owner: AudioOwner = "event"): number {
+    this.clearIdleDestroy()
     const preemptedQuick = this.playing && this.owner === "quick" && owner !== "quick"
     const req: PlayRequest = {
       url,
@@ -123,6 +158,7 @@ export class AudioPlayer {
     this.playing = false
     this.owner = null
     this.onStateChange()
+    this.scheduleIdleDestroy()
     return owner
   }
 

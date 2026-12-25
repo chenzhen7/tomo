@@ -15,7 +15,11 @@ import {
   type WebmState,
 } from "../../../src/shared/pet"
 import { tomoResUrl } from "../../../src/shared/tomo-res-url"
-import { probeWebm, type WebmProbeResult } from "../../../src/shared/webm-probe"
+import {
+  probeImageDimensions,
+  probeWebm,
+  type WebmProbeResult,
+} from "../../../src/shared/webm-probe"
 import type { CharacterRepository } from "../database/repository/CharacterRepository"
 import { characterDir } from "./characterDir"
 
@@ -125,9 +129,11 @@ export class CharacterBodyService {
     if (k === "petdex") {
       const name = this.sheetName(characterId)
       if (!name) return null
+      const meta = this.probeImageHeader(path.join(this.dirOf(characterId), name))
       return {
         kind: "petdex",
         sheetUrl: this.resUrlWithFingerprint(characterId, name),
+        ...(meta ? { meta } : {}),
       }
     }
 
@@ -296,6 +302,21 @@ export class CharacterBodyService {
   private resUrlWithFingerprint(characterId: number, rel: string): string {
     const { mtimeMs, size } = fs.statSync(path.join(this.dirOf(characterId), rel))
     return `${tomoResUrl(characterId, rel)}?v=${mtimeMs}-${size}`
+  }
+
+  private probeImageHeader(absPath: string): { width: number; height: number } | undefined {
+    let fd: number | null = null
+    try {
+      fd = fs.openSync(absPath, "r")
+      const header = new Uint8Array(32)
+      const bytesRead = fs.readSync(fd, header, 0, header.length, 0)
+      return probeImageDimensions(header.subarray(0, bytesRead), path.basename(absPath))
+    } catch {
+      // 文件头无法识别时交由渲染进程解码并报错，不在此阻断描述符构造
+      return undefined
+    } finally {
+      if (fd !== null) fs.closeSync(fd)
+    }
   }
 
   private probeCached(absPath: string): WebmProbeResult {

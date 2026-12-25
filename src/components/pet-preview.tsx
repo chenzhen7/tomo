@@ -16,6 +16,49 @@ import {
  */
 const IDLE_ROW = PET_STATE_ROWS.indexOf("idle")
 
+// 模块级共享 rAF 调度器：一屏多个 PetPreview 共用一条循环，无活跃订阅时立即停帧
+type PreviewTick = (now: number) => void
+const tickSubscribers = new Set<PreviewTick>()
+let sharedRaf = 0
+
+function runSharedTick(now: number) {
+  sharedRaf = 0
+  for (const cb of tickSubscribers) cb(now)
+  if (tickSubscribers.size > 0) {
+    sharedRaf = requestAnimationFrame(runSharedTick)
+  }
+}
+
+function subscribePreviewTick(cb: PreviewTick): () => void {
+  tickSubscribers.add(cb)
+  if (sharedRaf === 0) sharedRaf = requestAnimationFrame(runSharedTick)
+  return () => {
+    tickSubscribers.delete(cb)
+    if (tickSubscribers.size === 0 && sharedRaf !== 0) {
+      cancelAnimationFrame(sharedRaf)
+      sharedRaf = 0
+    }
+  }
+}
+
+// 模块级共享 window resize 监听：避免几十张卡片各挂一个 listener
+const resizeSubscribers = new Set<() => void>()
+function handleSharedResize() {
+  for (const cb of resizeSubscribers) cb()
+}
+function subscribeWindowResize(cb: () => void): () => void {
+  if (resizeSubscribers.size === 0) {
+    window.addEventListener("resize", handleSharedResize)
+  }
+  resizeSubscribers.add(cb)
+  return () => {
+    resizeSubscribers.delete(cb)
+    if (resizeSubscribers.size === 0) {
+      window.removeEventListener("resize", handleSharedResize)
+    }
+  }
+}
+
 /**
  * 宠物预览：从 spritesheet 现画帧，**不落任何静态图**（2.0 起角色的可视资产只有身体段）。
  *
@@ -98,10 +141,10 @@ export function PetPreview({
     }
     const observer = new ResizeObserver(redraw)
     observer.observe(canvas)
-    window.addEventListener("resize", redraw)
+    const unsubscribeResize = subscribeWindowResize(redraw)
     return () => {
       observer.disconnect()
-      window.removeEventListener("resize", redraw)
+      unsubscribeResize()
     }
   }, [sheet, row, rolling, animate, inView])
 
@@ -113,9 +156,8 @@ export function PetPreview({
     if (!canvas) return
     const frameMs = rolling ? PET_STATE_FRAME_MS.idle : PET_STATE_FRAME_MS[state]
     const startedAt = performance.now()
-    let raf = 0
     let lastFrame = -1
-    const tick = (now: number) => {
+    return subscribePreviewTick((now) => {
       const frame = frameAtMs(now - startedAt, frameMs)
       // 帧表是 110–320 ms 一换，按显示器刷新率重画会把同一帧画几十遍
       if (forceDrawRef.current || frame !== lastFrame) {
@@ -124,10 +166,7 @@ export function PetPreview({
           lastFrame = frame
         }
       }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    })
   }, [sheet, animate, inView, row, state, rolling])
 
   if (sheetUrl === null || error) {

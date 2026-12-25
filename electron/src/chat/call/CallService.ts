@@ -174,6 +174,11 @@ export class CallService {
     }
   }
 
+  /** 窗口节流判断：是否正处于活跃通话中 */
+  isActive(): boolean {
+    return this.active !== null && !this.active.closed
+  }
+
   /** 本地 VAD 判定「你开始说话了」：开一轮识别，音频随后的 pushAudio 进入 */
   speechStart(): void {
     const call = this.active

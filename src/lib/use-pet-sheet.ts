@@ -1,8 +1,8 @@
 import * as React from "react"
 
 import {
-  loadPetAvatar,
-  loadPetSheet,
+  acquirePetAvatar,
+  acquirePetSheet,
   sheetCacheKey,
   type LoadedSheet,
   type LoadPetSheetOptions,
@@ -47,7 +47,8 @@ export function usePetSheet(
     if (url === null) return
     let cancelled = false
     const cacheKey = sheetCacheKey(url, kind, pixelAccess, decodeWidth)
-    void loadPetSheet(url, kind, { pixelAccess, decodeWidth })
+    const handle = acquirePetSheet(url, kind, { pixelAccess, decodeWidth })
+    void handle.promise
       .then((sheet) => {
         if (!cancelled) setLoaded({ key: cacheKey, sheet })
       })
@@ -60,6 +61,7 @@ export function usePetSheet(
       })
     return () => {
       cancelled = true
+      handle.release()
     }
   }, [url, kind, pixelAccess, decodeWidth])
 
@@ -92,7 +94,8 @@ export function usePetAvatar(url: string | null): {
   React.useEffect(() => {
     if (url === null) return
     let cancelled = false
-    void loadPetAvatar(url)
+    const handle = acquirePetAvatar(url)
+    void handle.promise
       .then((bitmap) => {
         if (!cancelled) setLoaded({ url, bitmap })
       })
@@ -104,6 +107,7 @@ export function usePetAvatar(url: string | null): {
       })
     return () => {
       cancelled = true
+      handle.release()
     }
   }, [url])
 

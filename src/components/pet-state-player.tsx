@@ -182,12 +182,25 @@ export function WebmStage({
   height?: number
   className?: string
 }) {
+  const videoRef = React.useRef<HTMLVideoElement>(null)
   const knownAspect =
     width && height ? classifyWebmAspect({ width, height }) : null
   const [loaded, setLoaded] = React.useState<{
     url: string
     aspect: WebmAspectRatio | null
   } | null>(null)
+
+  const hasVideo = videoUrl !== null
+  // 卸载或切回静态封面时显式清空 src 并 load()，避免 Chromium 滞留软解管线与帧缓冲
+  React.useEffect(() => {
+    const video = videoRef.current
+    if (!video) return
+    return () => {
+      video.pause()
+      video.removeAttribute("src")
+      video.load()
+    }
+  }, [hasVideo])
 
   const isReady = Boolean(videoUrl && loaded?.url === videoUrl)
   const resolvedAspect: WebmAspectRatio =
@@ -198,7 +211,7 @@ export function WebmStage({
       {videoUrl ? (
         <>
           <video
-            key={videoUrl}
+            ref={videoRef}
             src={videoUrl}
             muted
             loop

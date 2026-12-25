@@ -113,6 +113,11 @@ export type PetBodyDescriptor =
   | {
       kind: "petdex"
       sheetUrl: string
+      /** 原始图集像素宽高（由主进程读取文件头得出，供详情页规格栏展示，避免限宽解码失真） */
+      meta?: {
+        width: number
+        height: number
+      }
     }
   | {
       kind: "webm"

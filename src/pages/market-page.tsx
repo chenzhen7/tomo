@@ -100,33 +100,26 @@ function ListCover({
 }) {
   const label = `查看 ${c.name} 的详情`
   const btnRef = React.useRef<HTMLButtonElement>(null)
-  const videoRef = React.useRef<HTMLVideoElement>(null)
   const isWebm = c.bodyType === "webm"
-  const [inView, setInView] = React.useState(false)
+  const [nearView, setNearView] = React.useState(false)
+  const [previewWebm, setPreviewWebm] = React.useState(false)
 
+  // 市场列表 PetDex 与 WebM 统一按视口门控，避免 20 张远程图集并发下载解码
   React.useEffect(() => {
-    if (!isWebm) return
     const el = btnRef.current
     if (!el) return
     const observer = new IntersectionObserver(
-      (entries) => setInView(entries.some((e) => e.isIntersecting)),
-      { rootMargin: "100px" },
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNearView(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: "200px" },
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [isWebm])
-
-  React.useEffect(() => {
-    const video = videoRef.current
-    if (!video || !isWebm || !c.idleVideoUrl) return
-    if (inView) {
-      void video.play().catch((err) => {
-        console.warn("[market] 列表视频播放失败:", err)
-      })
-    } else {
-      video.pause()
-    }
-  }, [inView, isWebm, c.idleVideoUrl])
+  }, [])
 
   return (
     <button
@@ -135,17 +128,25 @@ function ListCover({
       aria-label={label}
       title={label}
       onClick={onOpen}
+      onMouseEnter={() => {
+        if (isWebm && c.idleVideoUrl) setPreviewWebm(true)
+      }}
+      onMouseLeave={() => setPreviewWebm(false)}
+      onFocus={() => {
+        if (isWebm && c.idleVideoUrl) setPreviewWebm(true)
+      }}
+      onBlur={() => setPreviewWebm(false)}
       className={cn(
         "h-32 shrink-0 cursor-pointer overflow-hidden rounded-xl",
         isWebm ? "aspect-square" : "aspect-[12/13]",
       )}
     >
       {isWebm ? (
-        c.idleVideoUrl ? (
+        previewWebm && c.idleVideoUrl ? (
           <video
-            ref={videoRef}
-            src={inView ? c.idleVideoUrl : undefined}
+            src={c.idleVideoUrl}
             poster={c.coverImageUrl ?? undefined}
+            autoPlay
             muted
             loop
             playsInline
@@ -155,6 +156,8 @@ function ListCover({
           <img
             src={c.coverImageUrl}
             alt={c.name}
+            loading="lazy"
+            decoding="async"
             className="size-full object-contain"
           />
         ) : (
@@ -162,7 +165,7 @@ function ListCover({
             {c.name.slice(0, 1)}
           </div>
         )
-      ) : (
+      ) : nearView ? (
         <PetPreview
           sheetUrl={c.coverUrl}
           name={c.name}
@@ -170,6 +173,10 @@ function ListCover({
           animate
           className="size-full"
         />
+      ) : (
+        <div className="flex size-full items-center justify-center bg-muted font-medium text-muted-foreground select-none">
+          {c.name.slice(0, 1)}
+        </div>
       )}
     </button>
   )

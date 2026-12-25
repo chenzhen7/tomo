@@ -6,7 +6,7 @@
  * 图集加载失败（文件缺失 / 尺寸不合规）**留空 + 回报主进程**：
  * 宠物窗口自己弹不出提示，错误必须回到管理界面才看得见（不做静默兜底）。
  */
-import { loadPetSheet } from "@/lib/pet-sheet"
+import { acquirePetSheet } from "@/lib/pet-sheet"
 import { bubbleAnchorHeight, detectHeadTopRow, drawBubbleShape } from "@/pet/bubble"
 import { clearLowAlpha, isPetAlpha, outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
 import { bubbleDurationMs } from "@/shared/bubble-duration"
@@ -29,6 +29,7 @@ import {
   PET_BUBBLE_FONT_SIZE_MIN,
   PET_BUBBLE_FONT_WEIGHT,
   PET_BUBBLE_STYLES,
+  PET_SHEET_COLUMNS,
   PET_STATE_ROWS,
   PET_TOOLBAR_LANE_HEIGHT,
   WEBM_ALL_STATES,
@@ -342,6 +343,21 @@ applyBubbleAppearance(appearance)
 /** PetDex 图集与帧几何；未就绪时为 null */
 let sheet: HTMLImageElement | ImageBitmap | null = null
 let geo: SheetGeometry | null = null
+let activeSheetRelease: (() => void) | null = null
+
+function releaseActiveSheet() {
+  if (activeSheetRelease) {
+    activeSheetRelease()
+    activeSheetRelease = null
+  }
+}
+
+/** 按当前显示宽度 × DPR 向上取 96 倍数作为单帧解码宽，乘以列数得到整图限宽 */
+function petSheetDecodeWidth(): number {
+  const dpr = window.devicePixelRatio || 1
+  const framePx = Math.max(96, Math.ceil((layout.bodySize.width * dpr) / 96) * 96)
+  return framePx * PET_SHEET_COLUMNS
+}
 
 /** WebM 身体描述符、视频缓存池与当前播放中的视频元素 */
 let webmBody: Extract<PetBodyDescriptor, { kind: "webm" }> | null = null
@@ -831,6 +847,7 @@ async function setSource(source: string | PetBodyDescriptor) {
   setBubble(null)
 
   if (typeof source !== "string" && source.kind === "webm") {
+    releaseActiveSheet()
     sheet = null
     geo = null
     clearWebmEngine()
@@ -907,8 +924,17 @@ async function setSource(source: string | PetBodyDescriptor) {
   bodyMode = "petdex"
   applyBubbleAnchor()
   try {
-    const loaded = await loadPetSheet(url, "sheet", { pixelAccess: true })
-    if (gen !== sourceGeneration) return
+    const handle = acquirePetSheet(url, "sheet", {
+      pixelAccess: true,
+      decodeWidth: petSheetDecodeWidth(),
+    })
+    const loaded = await handle.promise
+    if (gen !== sourceGeneration) {
+      handle.release()
+      return
+    }
+    releaseActiveSheet()
+    activeSheetRelease = handle.release
     sheet = loaded.image
     geo = loaded.geo
     // 备份存储只跟显示尺寸与 DPR 有关，与图集几何无关；这里对齐一次，命中检测画布同步
@@ -921,6 +947,7 @@ async function setSource(source: string | PetBodyDescriptor) {
     )
   } catch (e) {
     if (gen !== sourceGeneration) return
+    releaseActiveSheet()
     // 留空：不画任何东西（不保留上一只的图，也不退回任何兜底形象）
     sheet = null
     geo = null

@@ -18,18 +18,41 @@ import {
 } from "../../../src/shared/quick-chat"
 import { IPC } from "../ipc-channels"
 
+/** 隐藏空闲 5 分钟后销毁渲染进程以释放内存；下次双击时按需重建 */
+const IDLE_DESTROY_MS = 5 * 60 * 1000
+
 export class QuickChatWindow {
   private win: BrowserWindow | null = null
   private ready = false
   private pending: QuickChatOpenState | null = null
+  private idleDestroyTimer: ReturnType<typeof setTimeout> | null = null
   private readonly isQuitting: () => boolean
 
   constructor(deps: { isQuitting: () => boolean }) {
     this.isQuitting = deps.isQuitting
   }
 
+  private clearIdleDestroy() {
+    if (this.idleDestroyTimer !== null) {
+      clearTimeout(this.idleDestroyTimer)
+      this.idleDestroyTimer = null
+    }
+  }
+
+  private scheduleIdleDestroy() {
+    this.clearIdleDestroy()
+    if (!this.win || this.win.isDestroyed()) return
+    this.idleDestroyTimer = setTimeout(() => {
+      this.idleDestroyTimer = null
+      if (this.win && !this.win.isDestroyed() && !this.win.isVisible()) {
+        this.win.destroy()
+      }
+    }, IDLE_DESTROY_MS)
+  }
+
   /** 在光标旁显示；页未就绪时先缓存，加载完成后再显示 */
   showAtCursor(state: QuickChatOpenState) {
+    this.clearIdleDestroy()
     this.pending = state
     const win = this.ensureWindow()
     const cursor = screen.getCursorScreenPoint()
@@ -54,6 +77,7 @@ export class QuickChatWindow {
   hide() {
     this.pending = null
     this.win?.hide()
+    this.scheduleIdleDestroy()
   }
 
   isVisible(): boolean {
@@ -135,6 +159,7 @@ export class QuickChatWindow {
       this.hide()
     })
     win.on("closed", () => {
+      this.clearIdleDestroy()
       if (this.win === win) {
         this.win = null
         this.ready = false
