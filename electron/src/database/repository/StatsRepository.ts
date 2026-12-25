@@ -15,19 +15,27 @@ import { BaseRepository } from "./BaseRepository"
  * - 非法 JSON 用 `json_valid` 挡在 `scoped` CTE 里，绝不让它在 json_each 处抛错。
  */
 
-/** 只缩范围、不解析 JSON：分日/角色/会话数这类查询够用 */
-const SCOPED = `
+/** 只缩范围、不解析 JSON：分日/角色/会话数这类查询够用。拆成全量/范围两条 SQL 让 SQLite 命中 created_at B-tree 索引 */
+const SCOPED_ALL = `
 scoped AS MATERIALIZED (
   SELECT id, session_id, role, created_at, data
   FROM messages
   WHERE status = 'complete'
     AND created_at IS NOT NULL
-    AND (@since IS NULL OR created_at >= @since)
     AND json_valid(data)
 )`
 
-/** 在 scoped 基础上取出正文/思考耗时；段仍由调用方展开 */
-const PARSED = `${SCOPED},
+const SCOPED_SINCE = `
+scoped AS MATERIALIZED (
+  SELECT id, session_id, role, created_at, data
+  FROM messages
+  WHERE status = 'complete'
+    AND created_at IS NOT NULL
+    AND created_at >= @since
+    AND json_valid(data)
+)`
+
+const parsedCte = (since: string | null) => `${since === null ? SCOPED_ALL : SCOPED_SINCE},
 parsed AS MATERIALIZED (
   SELECT
     m.id AS message_id,
@@ -41,6 +49,8 @@ parsed AS MATERIALIZED (
   FROM scoped m
   JOIN sessions s ON s.id = m.session_id
 )`
+
+const scopedCte = (since: string | null) => (since === null ? SCOPED_ALL : SCOPED_SINCE)
 
 export interface MessageDayRow {
   day: string
@@ -139,28 +149,26 @@ export class StatsRepository extends BaseRepository {
 
   /** 逐日逐角色的消息数（角色/role 维度；服务层再聚合） */
   messageDays(since: string | null): MessageDayRow[] {
-    return this.db.$client
-      .prepare(
-        `WITH ${SCOPED}
-         SELECT date(m.created_at, 'localtime') AS day,
-                s.character_id AS characterId,
-                m.role AS role,
-                COUNT(*) AS count
-         FROM scoped m
-         JOIN sessions s ON s.id = m.session_id
-         GROUP BY day, s.character_id, m.role`,
-      )
-      .all({ since }) as MessageDayRow[]
+    const stmt = this.db.$client.prepare(
+      `WITH ${scopedCte(since)}
+       SELECT date(m.created_at, 'localtime') AS day,
+              s.character_id AS characterId,
+              m.role AS role,
+              COUNT(*) AS count
+       FROM scoped m
+       JOIN sessions s ON s.id = m.session_id
+       GROUP BY day, s.character_id, m.role`,
+    )
+    return (since === null ? stmt.all() : stmt.all({ since })) as MessageDayRow[]
   }
 
   /** 范围内有消息的会话数（跨角色，不重复计） */
   sessionCount(since: string | null): number {
-    const row = this.db.$client
-      .prepare(
-        `WITH ${SCOPED}
-         SELECT COUNT(DISTINCT session_id) AS count FROM scoped`,
-      )
-      .get({ since }) as { count: number }
+    const stmt = this.db.$client.prepare(
+      `WITH ${scopedCte(since)}
+       SELECT COUNT(DISTINCT session_id) AS count FROM scoped`,
+    )
+    const row = (since === null ? stmt.get() : stmt.get({ since })) as { count: number }
     return row.count
   }
 
@@ -178,69 +186,65 @@ export class StatsRepository extends BaseRepository {
   }
 
   characterTotals(since: string | null): CharacterTotalRow[] {
-    return this.db.$client
-      .prepare(
-        `WITH ${SCOPED}
-         SELECT s.character_id AS characterId,
-                c.name AS name,
-                COUNT(*) AS messages,
-                SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant,
-                COUNT(DISTINCT m.session_id) AS sessions,
-                MAX(m.created_at) AS lastActiveAt
-         FROM scoped m
-         JOIN sessions s ON s.id = m.session_id
-         JOIN characters c ON c.id = s.character_id
-         GROUP BY s.character_id, c.name
-         ORDER BY messages DESC, s.character_id ASC`,
-      )
-      .all({ since }) as CharacterTotalRow[]
+    const stmt = this.db.$client.prepare(
+      `WITH ${scopedCte(since)}
+       SELECT s.character_id AS characterId,
+              c.name AS name,
+              COUNT(*) AS messages,
+              SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS assistant,
+              COUNT(DISTINCT m.session_id) AS sessions,
+              MAX(m.created_at) AS lastActiveAt
+       FROM scoped m
+       JOIN sessions s ON s.id = m.session_id
+       JOIN characters c ON c.id = s.character_id
+       GROUP BY s.character_id, c.name
+       ORDER BY messages DESC, s.character_id ASC`,
+    )
+    return (since === null ? stmt.all() : stmt.all({ since })) as CharacterTotalRow[]
   }
 
   /** 语音段（只含挂了 voice.file 的文本段）；时长缺失由服务层忽略 */
   voiceSegments(since: string | null): VoiceSegmentRow[] {
-    return this.db.$client
-      .prepare(
-        `WITH ${PARSED}
-         SELECT p.message_id AS messageId,
-                p.character_id AS characterId,
-                date(p.created_at, 'localtime') AS day,
-                json_extract(seg.value, '$.text') AS text,
-                json_extract(seg.value, '$.voice.durationMs') AS durationMs
-         FROM parsed p, json_each(p.doc, '$.segments') seg
-         WHERE p.role = 'assistant'
-           AND json_extract(seg.value, '$.kind') = 'text'
-           AND json_extract(seg.value, '$.voice.file') IS NOT NULL
-         ORDER BY p.message_id, seg.key`,
-      )
-      .all({ since }) as VoiceSegmentRow[]
+    const stmt = this.db.$client.prepare(
+      `WITH ${parsedCte(since)}
+       SELECT p.message_id AS messageId,
+              p.character_id AS characterId,
+              date(p.created_at, 'localtime') AS day,
+              json_extract(seg.value, '$.text') AS text,
+              json_extract(seg.value, '$.voice.durationMs') AS durationMs
+       FROM parsed p, json_each(p.doc, '$.segments') seg
+       WHERE p.role = 'assistant'
+         AND json_extract(seg.value, '$.kind') = 'text'
+         AND json_extract(seg.value, '$.voice.file') IS NOT NULL
+       ORDER BY p.message_id, seg.key`,
+    )
+    return (since === null ? stmt.all() : stmt.all({ since })) as VoiceSegmentRow[]
   }
 
   /** 角色发出的贴纸（sticker 段），按 id 计数 */
   stickerCounts(since: string | null): StickerCountRow[] {
-    return this.db.$client
-      .prepare(
-        `WITH ${PARSED}
-         SELECT json_extract(seg.value, '$.sticker.id') AS id,
-                COUNT(*) AS count
-         FROM parsed p, json_each(p.doc, '$.segments') seg
-         WHERE p.role = 'assistant'
-           AND json_extract(seg.value, '$.kind') = 'sticker'
-         GROUP BY id
-         ORDER BY count DESC, id ASC`,
-      )
-      .all({ since }) as StickerCountRow[]
+    const stmt = this.db.$client.prepare(
+      `WITH ${parsedCte(since)}
+       SELECT json_extract(seg.value, '$.sticker.id') AS id,
+              COUNT(*) AS count
+       FROM parsed p, json_each(p.doc, '$.segments') seg
+       WHERE p.role = 'assistant'
+         AND json_extract(seg.value, '$.kind') = 'sticker'
+       GROUP BY id
+       ORDER BY count DESC, id ASC`,
+    )
+    return (since === null ? stmt.all() : stmt.all({ since })) as StickerCountRow[]
   }
 
   replyAverages(since: string | null): ReplyAverages {
-    const row = this.db.$client
-      .prepare(
-        `WITH ${PARSED}
-         SELECT AVG(length(p.content)) AS avgReplyLength,
-                AVG(p.reasoning_ms) AS avgReasoningMs
-         FROM parsed p
-         WHERE p.role = 'assistant'`,
-      )
-      .get({ since }) as {
+    const stmt = this.db.$client.prepare(
+      `WITH ${parsedCte(since)}
+       SELECT AVG(length(p.content)) AS avgReplyLength,
+              AVG(p.reasoning_ms) AS avgReasoningMs
+       FROM parsed p
+       WHERE p.role = 'assistant'`,
+    )
+    const row = (since === null ? stmt.get() : stmt.get({ since })) as {
       avgReplyLength: number | null
       avgReasoningMs: number | null
     }
@@ -252,17 +256,26 @@ export class StatsRepository extends BaseRepository {
 
   /** `total` = 全部 active 记忆；`created` = 范围内新增 */
   memoryCounts(since: string | null): MemoryCounts {
-    const row = this.db.$client
+    if (since === null) {
+      return this.db.$client
+        .prepare(
+          `SELECT
+             COUNT(*) AS total,
+             COUNT(*) AS created
+           FROM memories
+           WHERE status = 'active'`,
+        )
+        .get() as MemoryCounts
+    }
+    return this.db.$client
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0) AS total,
-           COALESCE(SUM(CASE WHEN status = 'active'
-                             AND (@since IS NULL OR created_at >= @since)
-                        THEN 1 ELSE 0 END), 0) AS created
-         FROM memories`,
+           COUNT(*) AS total,
+           COALESCE(SUM(CASE WHEN created_at >= @since THEN 1 ELSE 0 END), 0) AS created
+         FROM memories
+         WHERE status = 'active'`,
       )
       .get({ since }) as MemoryCounts
-    return row
   }
 
   /** 全部聊天消息的本地日期跨度（「全部」范围的起点） */
@@ -292,33 +305,62 @@ export class StatsRepository extends BaseRepository {
   }
 
   eventDays(sinceDay: string | null): EventDayRow[] {
+    if (sinceDay === null) {
+      return this.db.$client
+        .prepare(
+          `SELECT day, kind, reason, COUNT(*) AS count
+           FROM stat_events
+           GROUP BY day, kind, reason`,
+        )
+        .all() as EventDayRow[]
+    }
     return this.db.$client
       .prepare(
         `SELECT day, kind, reason, COUNT(*) AS count
          FROM stat_events
-         WHERE (@sinceDay IS NULL OR day >= @sinceDay)
+         WHERE day >= @sinceDay
          GROUP BY day, kind, reason`,
       )
       .all({ sinceDay }) as EventDayRow[]
   }
 
   eventHours(sinceDay: string | null): EventHourRow[] {
+    if (sinceDay === null) {
+      return this.db.$client
+        .prepare(
+          `SELECT hour, COUNT(*) AS count
+           FROM stat_events
+           GROUP BY hour`,
+        )
+        .all() as EventHourRow[]
+    }
     return this.db.$client
       .prepare(
         `SELECT hour, COUNT(*) AS count
          FROM stat_events
-         WHERE (@sinceDay IS NULL OR day >= @sinceDay)
+         WHERE day >= @sinceDay
          GROUP BY hour`,
       )
       .all({ sinceDay }) as EventHourRow[]
   }
 
   eventTypes(sinceDay: string | null): EventTypeRow[] {
+    if (sinceDay === null) {
+      return this.db.$client
+        .prepare(
+          `SELECT event, COUNT(*) AS count
+           FROM stat_events
+           GROUP BY event
+           ORDER BY count DESC, event ASC
+           LIMIT 5`,
+        )
+        .all() as EventTypeRow[]
+    }
     return this.db.$client
       .prepare(
         `SELECT event, COUNT(*) AS count
          FROM stat_events
-         WHERE (@sinceDay IS NULL OR day >= @sinceDay)
+         WHERE day >= @sinceDay
          GROUP BY event
          ORDER BY count DESC, event ASC
          LIMIT 5`,
@@ -327,11 +369,20 @@ export class StatsRepository extends BaseRepository {
   }
 
   petDays(sinceDay: string | null): PetDayRow[] {
+    if (sinceDay === null) {
+      return this.db.$client
+        .prepare(
+          `SELECT day, kind, COUNT(*) AS count
+           FROM stat_pet_interactions
+           GROUP BY day, kind`,
+        )
+        .all() as PetDayRow[]
+    }
     return this.db.$client
       .prepare(
         `SELECT day, kind, COUNT(*) AS count
          FROM stat_pet_interactions
-         WHERE (@sinceDay IS NULL OR day >= @sinceDay)
+         WHERE day >= @sinceDay
          GROUP BY day, kind`,
       )
       .all({ sinceDay }) as PetDayRow[]

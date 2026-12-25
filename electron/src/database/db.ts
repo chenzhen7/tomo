@@ -236,6 +236,21 @@ UPDATE characters SET current_session_id = (
       )
     },
   },
+  {
+    /**
+     * v18：补齐热路径索引。
+     *
+     * - `event_audio(character_id, event)`：消除音频匹配、tomo-res:// 外链校验、绑定页与级联删全表扫。
+     * - `messages(id) WHERE status = 'streaming'`：启动恢复中断消息的部分索引。
+     */
+    version: 18,
+    sql: `
+CREATE INDEX IF NOT EXISTS event_audio_character_event_idx
+  ON event_audio(character_id, event);
+CREATE INDEX IF NOT EXISTS messages_streaming_idx
+  ON messages(id) WHERE status = 'streaming';
+`,
+  },
 ]
 
 const LATEST_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version
@@ -264,6 +279,7 @@ CREATE TABLE event_audio (
   label TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE INDEX event_audio_character_event_idx ON event_audio(character_id, event);
 
 CREATE TABLE settings (
   key TEXT PRIMARY KEY,
@@ -292,6 +308,7 @@ CREATE TABLE messages (
 );
 CREATE UNIQUE INDEX messages_session_seq_idx ON messages(session_id, seq);
 CREATE INDEX messages_created_at_idx ON messages(created_at);
+CREATE INDEX messages_streaming_idx ON messages(id) WHERE status = 'streaming';
 
 CREATE TABLE message_prompts (
   message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
@@ -565,6 +582,10 @@ export function openDatabase(
   fs.mkdirSync(path.dirname(dbPath), { recursive: true })
   const sqlite = new Database(dbPath)
   sqlite.pragma("journal_mode = WAL")
+  sqlite.pragma("synchronous = NORMAL")
+  sqlite.pragma("temp_store = MEMORY")
+  sqlite.pragma("cache_size = -16000")
+  sqlite.pragma("busy_timeout = 5000")
   sqlite.pragma("foreign_keys = ON")
   try {
     migrate(sqlite, dbPath, options)

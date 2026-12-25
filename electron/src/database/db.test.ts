@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { openDatabase } from "./db"
 
 /** 当前最新 schema 版本（= MIGRATIONS 最后一项；新增迁移后更新此值） */
-const LATEST_VERSION = 17
+const LATEST_VERSION = 18
 
 /** 3.0.0 起的全部业务表 */
 const ALL_TABLES = [

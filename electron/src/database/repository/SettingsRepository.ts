@@ -245,10 +245,12 @@ export class SettingsRepository extends BaseRepository {
 
   /** 首次启动播种：默认守卫参数 */
   seedDefaults() {
-    for (const [key, value] of Object.entries(DEFAULT_GUARD)) {
-      if (this.readRaw(key) !== null) continue
-      this.writeJson(key, value)
-    }
+    this.db.$client.transaction(() => {
+      for (const [key, value] of Object.entries(DEFAULT_GUARD)) {
+        if (this.readRaw(key) !== null) continue
+        this.writeJson(key, value)
+      }
+    })()
   }
 
   getGuard(): GuardInternal {
@@ -266,9 +268,11 @@ export class SettingsRepository extends BaseRepository {
   }
 
   setGuard(patch: Partial<GuardInternal>) {
-    for (const [key, value] of Object.entries(patch)) {
-      this.writeJson(key, value)
-    }
+    this.db.$client.transaction(() => {
+      for (const [key, value] of Object.entries(patch)) {
+        this.writeJson(key, value)
+      }
+    })()
   }
 
   // ---------- 模型条目与指针 ----------
