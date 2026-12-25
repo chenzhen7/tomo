@@ -202,17 +202,17 @@ const toAudioBinding = (d: IpcDeps, b: BindingRow): AudioBinding => ({
   durationSec: null,
 })
 
-/** 角色的展示数据：身体图集 URL 由主进程解析好（有身体给 tomo-res://，没有给 null） */
+/** 角色的展示数据：单次读取 bodyDescriptor 并派生 petSheetUrl / hasBody，避免重复读 pet.json */
 const toCharacterInfo = (d: IpcDeps, c: CharacterRow): CharacterInfo => {
-  // 显式挑字段：persona 等内部列不进 IPC 视图
+  const petBody = d.body.bodyDescriptor(c.id)
   return {
     id: c.id,
     name: c.name,
     createdAt: c.createdAt,
     // 没有身体 → petSheetUrl / petBody 为 null：界面据此显示「还没有宠物」，桌面上也不会出现它
-    petSheetUrl: d.body.sheetUrl(c.id),
-    petBody: d.body.bodyDescriptor(c.id),
-    hasBody: d.body.has(c.id),
+    petSheetUrl: petBody?.kind === "petdex" ? petBody.sheetUrl : null,
+    petBody,
+    hasBody: petBody !== null,
   }
 }
 

@@ -165,6 +165,17 @@ export class CharacterFileProtocol {
           rel.replace(/\\/g, "/").startsWith("audio/")
         mime = isAudio ? "audio/webm" : "video/webm"
       }
+      // 带 ?v=<mtime>-<size> 指纹的资源内容不可变，允许 Chromium 长期缓存避免重复走协议读盘
+      const cacheControl = /[?&]v=/.test(req.url)
+        ? "public, max-age=31536000, immutable"
+        : undefined
+      const baseHeaders: Record<string, string> = {
+        "Content-Type": mime,
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        ...(cacheControl ? { "Cache-Control": cacheControl } : {}),
+      }
+
       // Range 支持是 seek 的前提：不实现的话 Chromium 把源当不可 seek，
       // 无法从元数据推断时长的格式（VBR MP3 无 Xing 头、OGG/Opus 等）时长恒为 Infinity
       const range = req.headers.get("range")
@@ -182,11 +193,9 @@ export class CharacterFileProtocol {
         return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
           status: 206,
           headers: {
-            "Content-Type": mime,
+            ...baseHeaders,
             "Content-Length": String(end - start + 1),
             "Content-Range": `bytes ${start}-${end}/${size}`,
-            "Accept-Ranges": "bytes",
-            "Access-Control-Allow-Origin": "*",
           },
         })
       }
@@ -195,10 +204,8 @@ export class CharacterFileProtocol {
       return new Response(Readable.toWeb(stream) as unknown as ReadableStream, {
         status: 200,
         headers: {
-          "Content-Type": mime,
+          ...baseHeaders,
           "Content-Length": String(size),
-          "Accept-Ranges": "bytes",
-          "Access-Control-Allow-Origin": "*",
         },
       })
     })

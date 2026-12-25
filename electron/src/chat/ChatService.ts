@@ -308,14 +308,27 @@ export class ChatService {
     })
   }
 
+  /** 快捷聊轻量查询：仅 2 次主键查询，不扫描全部角色/身体/会话 */
+  activeCharacterInfo(): { id: number; name: string } | null {
+    const id = this.settings.getActiveCharacter()
+    if (id === null) return null
+    const row = this.characters.get(id)
+    return row ? { id: row.id, name: row.name } : null
+  }
+
   private toChatCharacter(
     character: CharacterRow,
     currentSession: SessionView | null,
   ): ChatCharacter {
-    const petSheetUrl = this.characterSheetUrl(character.id)
-    const petBody =
-      this.characterBody?.(character.id) ??
-      (petSheetUrl ? { kind: "petdex" as const, sheetUrl: petSheetUrl } : null)
+    let petBody: PetBodyDescriptor | null
+    let petSheetUrl: string | null
+    if (this.characterBody) {
+      petBody = this.characterBody(character.id)
+      petSheetUrl = petBody?.kind === "petdex" ? petBody.sheetUrl : null
+    } else {
+      petSheetUrl = this.characterSheetUrl(character.id)
+      petBody = petSheetUrl ? { kind: "petdex" as const, sheetUrl: petSheetUrl } : null
+    }
     return {
       id: character.id,
       name: character.name,
