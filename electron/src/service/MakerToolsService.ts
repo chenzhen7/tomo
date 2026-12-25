@@ -27,15 +27,26 @@ const SKILL_NAMES = ["make-character", "tomo-hatch-pet"] as const
 export class MakerToolsService {
   private bundledSkillsRoot: string
   private bundledVersion: string
-  /** 内置资源的内容指纹：构造时算一次（运行期内置资源不变），installed 侧每次现算 */
-  private bundledHash: string
+  /** 内置资源的内容指纹：按需懒计算并缓存（运行期内置资源不变），避免常规启动同步哈希全目录 */
+  private bundledHash: string | null = null
 
   constructor(opts: { bundledSkillsRoot: string; bundledVersion: string }) {
     this.bundledSkillsRoot = opts.bundledSkillsRoot
     this.bundledVersion = opts.bundledVersion
-    // 构造即算：内置资源缺失（extraResources 漏配）是打包事故，要在启动时炸出来，
-    // 而不是等用户点按钮才报
-    this.bundledHash = hashSkillPair(opts.bundledSkillsRoot, true)
+    // 构造只校验目录存在：内置资源缺失（extraResources 漏配）仍在启动时立即报错
+    for (const name of SKILL_NAMES) {
+      const dir = path.join(this.bundledSkillsRoot, name)
+      if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(`内置 skill 资源缺失：${dir}（electron-builder.yml 的 extraResources 漏配？）`)
+      }
+    }
+  }
+
+  private getBundledHash(): string {
+    if (this.bundledHash === null) {
+      this.bundledHash = hashSkillPair(this.bundledSkillsRoot, true)
+    }
+    return this.bundledHash
   }
 
   /** 全部已注册 Agent 的安装状态。每次调用重扫磁盘（用户可能在 tomo 之外手改/手删了目录） */
@@ -47,8 +58,8 @@ export class MakerToolsService {
     return { bundledVersion: this.bundledVersion, agents }
   }
 
-  /** 整目录覆盖安装到指定 Agent；任何 fs 失败原样抛出（调用方 toast/记日志），成功返回最新视图 */
-  install(adapters: AgentRegistry, agent: AgentId): MakerToolsView {
+  /** 仅覆盖安装单个 Agent，不触发全量 list() 重扫 */
+  installOne(adapters: AgentRegistry, agent: AgentId): void {
     const adapter = adapters.get(agent)
     if (!adapter) throw new Error(`Agent 未接入: ${agent}`)
     fs.mkdirSync(adapter.skillDir, { recursive: true })
@@ -57,6 +68,11 @@ export class MakerToolsService {
       fs.rmSync(target, { recursive: true, force: true })
       fs.cpSync(path.join(this.bundledSkillsRoot, name), target, { recursive: true })
     }
+  }
+
+  /** 整目录覆盖安装到指定 Agent；任何 fs 失败原样抛出（调用方 toast/记日志），成功返回最新视图 */
+  install(adapters: AgentRegistry, agent: AgentId): MakerToolsView {
+    this.installOne(adapters, agent)
     return this.list(adapters)
   }
 
@@ -75,7 +91,7 @@ export class MakerToolsService {
     for (const [id, adapter] of adapters) {
       if (this.statusOf(adapter.skillDir) !== "differs") continue
       try {
-        this.install(adapters, id)
+        this.installOne(adapters, id)
       } catch (err) {
         allSucceeded = false
         onError(id, err)
@@ -90,7 +106,7 @@ export class MakerToolsService {
       (name) => fs.statSync(path.join(skillDir, name), { throwIfNoEntry: false })?.isDirectory(),
     )
     if (!anyInstalled) return "not-installed"
-    return hashSkillPair(skillDir, false) === this.bundledHash ? "current" : "differs"
+    return hashSkillPair(skillDir, false) === this.getBundledHash() ? "current" : "differs"
   }
 }
 

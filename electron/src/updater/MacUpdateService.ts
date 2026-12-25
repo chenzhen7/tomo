@@ -40,7 +40,7 @@ export class MacUpdateService implements UpdaterService {
   private available: MacUpdateManifest | null = null
   private readonly currentVersion: string
   private readonly manifestUrl: string
-  private readonly forced: boolean
+  private forced: boolean
   private readonly hooks: MacUpdateHooks
   private readonly fetchImpl: typeof fetch
 
@@ -56,6 +56,10 @@ export class MacUpdateService implements UpdaterService {
     this.forced = forced
     this.hooks = hooks
     this.fetchImpl = deps.fetchImpl ?? fetch
+  }
+
+  setForced(forced: boolean): void {
+    this.forced = forced
   }
 
   view(): UpdateView {

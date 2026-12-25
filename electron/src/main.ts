@@ -165,11 +165,7 @@ async function waitForDevServer(url: string, retries = 30): Promise<boolean> {
   return false
 }
 
-async function boot() {
-  // 模型/TTS 请求走 Chromium 网络栈（net.fetch），显式设为系统代理模式：
-  // 与浏览器一致，Clash / V2RayN 打开「系统代理」后无需再在应用里配地址。
-  await session.defaultSession.setProxy({ mode: "system" })
-
+async function boot(gatePromise: Promise<boolean>) {
   // 自绘窗口控制（缩放/最大化/最小化）全局只注册一次；窗口创建后再 attach
   registerWindowChromeIpc()
 
@@ -185,6 +181,14 @@ async function boot() {
   fs.mkdirSync(eventAudioRoot, { recursive: true })
 
   const db = openDatabase(path.join(userData, "tomo.db"), { chatAudioRoot })
+  app.once("will-quit", () => {
+    try {
+      db.$client.pragma("optimize")
+      db.$client.close()
+    } catch (err) {
+      console.warn("[tomo] 关闭数据库失败：", err)
+    }
+  })
   const characters = new CharacterRepository(db)
   const events = new EventRepository(db)
   const sessions = new SessionRepository(db)
@@ -904,6 +908,7 @@ async function boot() {
   console.log(`[tomo] hook 服务已监听 127.0.0.1:${server.port}`)
 
   const library = new AudioLibraryService(events)
+  let rawUpdater: UpdateService | MacUpdateService | null = null
   const updater: UpdaterService | null = (() => {
     if (!UPDATES_ENABLED) return null
     const prompt: NativePrompt = (opts) =>
@@ -925,16 +930,18 @@ async function boot() {
       quit: () => app.quit(),
     }
     if (process.platform === "darwin") {
-      return new MacUpdateService(
+      rawUpdater = new MacUpdateService(
         app.getVersion(),
         `${UPDATE_BASE_URL.replace(/\/+$/, "")}/mac-latest.json`,
         updateForced,
         { ...hooks, openUrl: (url) => shell.openExternal(url) },
       )
+      return rawUpdater
     }
     // 以构建期地址为准，不依赖打包时是否写了 app-update.yml
     autoUpdater.setFeedURL({ provider: "generic", url: UPDATE_BASE_URL })
-    return new UpdateService(autoUpdater, app.getVersion(), updateForced, hooks)
+    rawUpdater = new UpdateService(autoUpdater, app.getVersion(), updateForced, hooks)
+    return rawUpdater
   })()
   const changelog = UPDATES_ENABLED
     ? new ChangelogService(changelogUrlForUpdateSource(UPDATE_BASE_URL), {
@@ -1131,18 +1138,25 @@ async function boot() {
     await mainWindowLoadPromise
   }
 
-  // 启动时检查一次更新（闸门已通过；非强制静默、强制走原生弹窗流程）
-  if (updater) void updater.start()
+  // 闸门检查与本地 boot 并行：完成后再决定退出或启动更新检查（不阻塞首屏最多 5s）
+  void gatePromise.then((allowed) => {
+    if (!allowed) {
+      app.quit()
+      return
+    }
+    if (updateForced) rawUpdater?.setForced(true)
+    if (updater) void updater.start()
+  })
 }
 
 /**
- * 启动最早期（窗口创建前）的最低版本闸门：
+ * 启动最早期与 boot() 并行的最低版本闸门（走系统代理）：
  * 读取失败 fail-open（GateService 内部处理）；拦截时弹系统对话框——
  * 立即更新 = 继续启动并进入强制更新模式；退出应用 = 直接退出。
  */
 async function checkUpdateGate(): Promise<boolean> {
   const manifestUrl = `${UPDATE_BASE_URL.replace(/\/+$/, "")}/update-manifest.json`
-  const gate = new GateService(app.getVersion(), manifestUrl)
+  const gate = new GateService(app.getVersion(), manifestUrl, systemFetch)
   const result = await gate.check()
   if (!result.blocked) return true
   const choice = await dialog.showMessageBox({
@@ -1188,19 +1202,18 @@ if (!gotTheLock) {
   })
 
   app.whenReady().then(async () => {
-    if (UPDATES_ENABLED && !(await checkUpdateGate())) {
-      app.quit()
-      return
-    }
+    // 先启用系统代理，确保后续 GateService / 模型 / TTS 请求一致走 Clash / V2RayN 等系统代理
+    await session.defaultSession.setProxy({ mode: "system" })
+    const gatePromise = UPDATES_ENABLED ? checkUpdateGate() : Promise.resolve(true)
     START_HIDDEN = isStartedHidden()
-    void boot()
+    void boot(gatePromise)
     app.on("activate", () => {
       // macOS 点 Dock 图标时窗口可能只是 hide/最小化：先叫回来再考虑重建
       if (mainWindow) {
         showMainWindow()
         return
       }
-      if (BrowserWindow.getAllWindows().length === 0) void boot()
+      if (BrowserWindow.getAllWindows().length === 0) void boot(Promise.resolve(true))
     })
   })
 
