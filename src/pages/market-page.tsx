@@ -100,26 +100,46 @@ function ListCover({
 }) {
   const label = `查看 ${c.name} 的详情`
   const btnRef = React.useRef<HTMLButtonElement>(null)
+  const videoRef = React.useRef<HTMLVideoElement>(null)
   const isWebm = c.bodyType === "webm"
   const [nearView, setNearView] = React.useState(false)
-  const [previewWebm, setPreviewWebm] = React.useState(false)
+  const [inView, setInView] = React.useState(false)
 
-  // 市场列表 PetDex 与 WebM 统一按视口门控，避免 20 张远程图集并发下载解码
+  // PetDex 进入预加载区后加载并缓存；WebM 仅在真正可见时挂载自动播放，滑出即卸载释放解码器
   React.useEffect(() => {
     const el = btnRef.current
     if (!el) return
-    const observer = new IntersectionObserver(
+    const nearObserver = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
           setNearView(true)
-          observer.disconnect()
+          nearObserver.disconnect()
         }
       },
       { rootMargin: "200px" },
     )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
+    nearObserver.observe(el)
+    if (!isWebm) return () => nearObserver.disconnect()
+    const viewObserver = new IntersectionObserver((entries) => {
+      setInView(entries.some((e) => e.isIntersecting))
+    })
+    viewObserver.observe(el)
+    return () => {
+      nearObserver.disconnect()
+      viewObserver.disconnect()
+    }
+  }, [isWebm])
+
+  const shouldPlayWebm = isWebm && inView && c.idleVideoUrl !== null
+  React.useEffect(() => {
+    const video = videoRef.current
+    if (!shouldPlayWebm || !video) return
+    return () => {
+      video.pause()
+      video.removeAttribute("src")
+      video.load()
+    }
+  }, [shouldPlayWebm])
 
   return (
     <button
@@ -128,22 +148,15 @@ function ListCover({
       aria-label={label}
       title={label}
       onClick={onOpen}
-      onMouseEnter={() => {
-        if (isWebm && c.idleVideoUrl) setPreviewWebm(true)
-      }}
-      onMouseLeave={() => setPreviewWebm(false)}
-      onFocus={() => {
-        if (isWebm && c.idleVideoUrl) setPreviewWebm(true)
-      }}
-      onBlur={() => setPreviewWebm(false)}
       className={cn(
         "h-32 shrink-0 cursor-pointer overflow-hidden rounded-xl",
         isWebm ? "aspect-square" : "aspect-[12/13]",
       )}
     >
       {isWebm ? (
-        previewWebm && c.idleVideoUrl ? (
+        shouldPlayWebm && c.idleVideoUrl ? (
           <video
+            ref={videoRef}
             src={c.idleVideoUrl}
             poster={c.coverImageUrl ?? undefined}
             autoPlay
