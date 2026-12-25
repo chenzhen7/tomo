@@ -18,6 +18,8 @@ export function probeDuration(url: string): Promise<number> {
       audio.ondurationchange = null
       audio.onseeked = null
       audio.onerror = null
+      audio.removeAttribute("src")
+      audio.load()
     }
     // 兜底：部分格式始终算不出时长，不能挂死队列
     const timer = window.setTimeout(() => {

@@ -333,4 +333,58 @@ describe("CallService", () => {
     })
     expect(ctx.emitted).toContainEqual({ type: "callRecorded" })
   })
+
+  it("多段 TTS 并发预取（上限 3）且按段序发出音频", async () => {
+    const ctx = setup()
+    const assistantId = assistantDoc(ctx.messages, ctx.sessionId)
+    ctx.chat.assistantId = assistantId
+
+    let active = 0
+    let maxActive = 0
+    const resolvers = new Map<string, () => void>()
+    ctx.tts.synthesize = (_entry, _key, _voice, text) => {
+      ctx.tts.calls.push(text)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      return new Promise((resolve) => {
+        resolvers.set(text, () => {
+          active -= 1
+          resolve({ bytes: new Uint8Array([text.charCodeAt(0)]) })
+        })
+      })
+    }
+
+    ctx.service.start(ctx.characterId, ctx.sessionId)
+    ctx.service.speechStart()
+    ctx.asr.callbacks?.onFinal("你好")
+
+    for (const seg of ["一", "二", "三", "四"]) {
+      ctx.service.handleChatEvent({
+        type: "segment",
+        requestId: "req-1",
+        sessionId: ctx.sessionId,
+        messageId: assistantId,
+        segment: { id: `s-${seg}`, kind: "text", text: seg },
+      } as ChatStreamPush)
+    }
+
+    expect(ctx.tts.calls).toEqual(["一", "二", "三"])
+    expect(maxActive).toBe(3)
+
+    // 先完成第 2、3 段，不能越过第 1 段提前 emit
+    resolvers.get("二")?.()
+    resolvers.get("三")?.()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(ctx.emitted.filter((e) => e.type === "assistantAudio")).toEqual([])
+    expect(ctx.tts.calls).toEqual(["一", "二", "三", "四"])
+
+    resolvers.get("一")?.()
+    resolvers.get("四")?.()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(
+      ctx.emitted
+        .filter((e) => e.type === "assistantAudio")
+        .map((e) => e.segmentId),
+    ).toEqual(["s-一", "s-二", "s-三", "s-四"])
+  })
 })

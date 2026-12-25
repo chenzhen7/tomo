@@ -181,7 +181,11 @@ function MessageListImpl({
                   isVoicePlayed={voiceState.isPlayed}
                   isVoiceExpanded={voiceState.isExpanded}
                   markVoicePlayed={voiceState.markPlayed}
-                  playingVoiceKey={voicePlayer.playingKey}
+                  playingVoiceKey={
+                    voicePlayer.playingKey?.startsWith(`${message.id}:`)
+                      ? voicePlayer.playingKey
+                      : null
+                  }
                   onToggleVoice={voicePlayer.toggle}
                   onStopVoice={voicePlayer.stop}
                   onExpandVoice={expandVoice}
@@ -441,6 +445,7 @@ function MessageItemImpl({
                   key={segment.id}
                   text={segment.text}
                   url={url}
+                  durationMs={segment.voice.durationMs}
                   isUser={isUser}
                   played={isVoicePlayed(key)}
                   expanded={isVoiceExpanded(key)}
