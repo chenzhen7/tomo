@@ -6,9 +6,6 @@
  * 图集加载失败（文件缺失 / 尺寸不合规）**留空 + 回报主进程**：
  * 宠物窗口自己弹不出提示，错误必须回到管理界面才看得见（不做静默兜底）。
  */
-import "@fontsource/zcool-kuaile/chinese-simplified-400.css"
-import "lxgw-wenkai-screen-webfont/lxgwwenkaiscreenr.css"
-
 import { loadPetSheet } from "@/lib/pet-sheet"
 import { bubbleAnchorHeight, detectHeadTopRow, drawBubbleShape } from "@/pet/bubble"
 import { clearLowAlpha, isPetAlpha, outlineOffsets, outlineWidth, petOutlineColor } from "@/pet/outline"
@@ -244,6 +241,35 @@ function rerenderBubble() {
   scheduleBubbleLayout()
 }
 
+const loadedBubbleFonts = new Set<string>()
+const loadingBubbleFonts = new Map<string, Promise<unknown>>()
+
+function ensureBubbleFontLoaded(font: PetBubbleAppearance["font"]): Promise<void> {
+  if (loadedBubbleFonts.has(font)) return Promise.resolve()
+  const existing = loadingBubbleFonts.get(font)
+  if (existing) return existing.then(() => undefined)
+  let task: Promise<unknown> | null = null
+  if (font === "kuaile") {
+    task = import("@/styles/zcool-kuaile.css")
+  } else if (font === "wenkai") {
+    task = import("lxgw-wenkai-screen-webfont/lxgwwenkaiscreenr.css")
+  }
+  if (!task) {
+    loadedBubbleFonts.add(font)
+    return Promise.resolve()
+  }
+  loadingBubbleFonts.set(font, task)
+  return task
+    .then(() => {
+      loadedBubbleFonts.add(font)
+      loadingBubbleFonts.delete(font)
+    })
+    .catch((err) => {
+      loadingBubbleFonts.delete(font)
+      console.error("[pet] 加载气泡字体失败:", font, err)
+    })
+}
+
 function applyBubbleAppearance(next: PetBubbleAppearance) {
   appearance = next
   const root = document.documentElement
@@ -258,12 +284,14 @@ function applyBubbleAppearance(next: PetBubbleAppearance) {
   }
   bubbleName.textContent = next.speaker ?? ""
   rerenderBubble()
-  // Web 字体晚到会改变排版宽度：加载完再量一次，漫画轮廓随之重画
-  void document.fonts
-    .load(
-      `${PET_BUBBLE_FONT_WEIGHT[next.font]} ${next.fontSize}px ${PET_BUBBLE_FONT_FACE[next.font]}`,
-    )
-    .then(rerenderBubble)
+  // 按需拉取所选字体 CSS（未选中的大字库不进首屏）；加载完再量一次，漫画轮廓随之重画
+  void ensureBubbleFontLoaded(next.font).then(() =>
+    document.fonts
+      .load(
+        `${PET_BUBBLE_FONT_WEIGHT[next.font]} ${next.fontSize}px ${PET_BUBBLE_FONT_FACE[next.font]}`,
+      )
+      .then(rerenderBubble)
+  )
 }
 
 /**

@@ -1,3 +1,5 @@
+import * as React from "react"
+
 import { SettingsRow, SettingsSection } from "@/components/settings-layout"
 import { Slider } from "@/components/ui/slider"
 import { backend, toastError } from "@/lib/backend"
@@ -23,20 +25,27 @@ export function SummarySettingsCard({
   settings: SettingsView | null
   onSettings: (view: SettingsView) => void
 }) {
+  const [draftTrigger, setDraftTrigger] = React.useState<number | null>(null)
+  const [draftKeep, setDraftKeep] = React.useState<number | null>(null)
+
   const setTrigger = (percent: number) =>
     void backend()
       .setSummaryTriggerPercent(percent)
       .then(onSettings)
       .catch(toastError("保存摘要触发阈值"))
+      .finally(() => setDraftTrigger(null))
 
   const setKeep = (count: number) =>
     void backend()
       .setSummaryKeepMessages(count)
       .then(onSettings)
       .catch(toastError("保存摘要保留条数"))
+      .finally(() => setDraftKeep(null))
 
-  const trigger = settings?.summaryTriggerPercent ?? DEFAULT_SUMMARY_TRIGGER_PERCENT
-  const keep = settings?.summaryKeepMessages ?? DEFAULT_SUMMARY_KEEP_MESSAGES
+  const trigger =
+    draftTrigger ?? settings?.summaryTriggerPercent ?? DEFAULT_SUMMARY_TRIGGER_PERCENT
+  const keep =
+    draftKeep ?? settings?.summaryKeepMessages ?? DEFAULT_SUMMARY_KEEP_MESSAGES
 
   return (
     <SettingsSection
@@ -55,7 +64,8 @@ export function SummarySettingsCard({
             step={1}
             value={[trigger]}
             disabled={settings === null}
-            onValueChange={(v) => setTrigger(sliderValue(v))}
+            onValueChange={(v) => setDraftTrigger(sliderValue(v))}
+            onValueCommitted={(v) => setTrigger(sliderValue(v))}
           />
           <span className="w-10 shrink-0 text-right text-sm tabular-nums">
             {trigger}%
@@ -75,7 +85,8 @@ export function SummarySettingsCard({
             step={1}
             value={[keep]}
             disabled={settings === null}
-            onValueChange={(v) => setKeep(sliderValue(v))}
+            onValueChange={(v) => setDraftKeep(sliderValue(v))}
+            onValueCommitted={(v) => setKeep(sliderValue(v))}
           />
           <span className="w-10 shrink-0 text-right text-sm tabular-nums">
             {keep} 条

@@ -230,9 +230,18 @@ export function CharacterDetailPage({
     }
   }, [tab, characterId])
 
-  // 切入关系栏时同步刷新 Hero 概览，避免与下方详情脱节
+  // 切入关系栏时同步刷新 Hero 概览，避免与下方详情脱节；
+  // 跳过首次挂载或刚切角色时由主 effect 发起的重复请求。
+  const affinityTabInitRef = React.useRef<number | null>(characterId)
   React.useEffect(() => {
-    if (tab !== "affinity") return
+    if (tab !== "affinity") {
+      affinityTabInitRef.current = null
+      return
+    }
+    if (affinityTabInitRef.current === characterId) {
+      affinityTabInitRef.current = null
+      return
+    }
     let cancelled = false
     void characterAffinityApi
       .view(characterId)

@@ -101,14 +101,18 @@ export function ThemeProvider({
     [storageKey]
   )
 
+  const mountedRef = React.useRef(false)
   const applyTheme = React.useCallback(
     (nextTheme: Theme) => {
       const root = document.documentElement
       const resolvedTheme =
         nextTheme === "system" ? getSystemTheme() : nextTheme
-      const restoreTransitions = disableTransitionOnChange
-        ? disableTransitionsTemporarily()
-        : null
+      // 首次挂载无需禁过渡，避免启动时触发强制重排
+      const restoreTransitions =
+        disableTransitionOnChange && mountedRef.current
+          ? disableTransitionsTemporarily()
+          : null
+      mountedRef.current = true
 
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)

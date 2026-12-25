@@ -60,9 +60,11 @@ export function StatsPage() {
   const [failed, setFailed] = React.useState(false)
   // 请求序号：切范围/聚焦可能并发，晚到的旧响应不能覆盖新范围的数据
   const requestRef = React.useRef(0)
+  const lastLoadedAtRef = React.useRef(0)
 
   const load = React.useCallback(() => {
     const requestId = ++requestRef.current
+    lastLoadedAtRef.current = Date.now()
     void backend()
       .getStatsView(range)
       .then((next) => {
@@ -82,9 +84,12 @@ export function StatsPage() {
     load()
   }, [load])
 
-  // 窗口重新聚焦时刷新：统计是回溯数据，打开页面的那一刻之外没有推送
+  // 窗口重新聚焦时节流刷新（10s 冷却）：避免切窗口频繁阻塞主进程跑统计 SQL
   React.useEffect(() => {
-    const onFocus = () => load()
+    const onFocus = () => {
+      if (Date.now() - lastLoadedAtRef.current < 10_000) return
+      load()
+    }
     window.addEventListener("focus", onFocus)
     return () => window.removeEventListener("focus", onFocus)
   }, [load])

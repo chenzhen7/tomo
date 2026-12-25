@@ -85,19 +85,44 @@ export function useDurations(bindings: AudioBinding[]): Record<number, number> {
   const [durations, setDurations] = React.useState<Record<number, number>>({})
 
   React.useEffect(() => {
+    const pending = bindings.filter((b) => b.durationSec == null)
+    if (pending.length === 0) return
+
     let cancelled = false
-    void (async () => {
-      for (const b of bindings) {
-        if (cancelled) return
-        if (b.durationSec != null) continue
+    const CONCURRENCY = 4
+    const results: Record<number, number> = {}
+    let nextIndex = 0
+
+    const worker = async () => {
+      while (!cancelled && nextIndex < pending.length) {
+        const b = pending[nextIndex++]
         const sec = await probeOnce(
           tomoResUrl(b.characterId, encodeURIComponent(b.path)),
         )
         if (!cancelled && sec > 0) {
-          setDurations((prev) => (prev[b.id] === sec ? prev : { ...prev, [b.id]: sec }))
+          results[b.id] = sec
         }
       }
-    })()
+    }
+
+    const workers = Array.from(
+      { length: Math.min(CONCURRENCY, pending.length) },
+      () => worker(),
+    )
+    void Promise.all(workers).then(() => {
+      if (cancelled || Object.keys(results).length === 0) return
+      setDurations((prev) => {
+        let changed = false
+        for (const [id, sec] of Object.entries(results)) {
+          if (prev[Number(id)] !== sec) {
+            changed = true
+            break
+          }
+        }
+        return changed ? { ...prev, ...results } : prev
+      })
+    })
+
     return () => {
       cancelled = true
     }

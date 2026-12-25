@@ -246,6 +246,8 @@ export function StickerPanel({
                     src={sticker.url}
                     alt={sticker.id}
                     title={sticker.id}
+                    loading="lazy"
+                    decoding="async"
                     draggable={false}
                     className="size-full object-contain p-1"
                   />

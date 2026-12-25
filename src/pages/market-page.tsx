@@ -36,6 +36,7 @@ import {
 } from "@/lib/market"
 import { formatSize, langLabel } from "@/lib/market-display"
 import { useMarketPreview } from "@/lib/market-preview"
+import { useTomoStore } from "@/lib/tomo-store"
 import { cn } from "@/lib/utils"
 
 import { MarketDetailPage } from "./market-detail-page"
@@ -176,10 +177,10 @@ function ListCover({
 
 /** 列表试听按钮：与「详情」「下载」并排。包内无音频（`previewAudioUrl` 为 null）时调用方不渲染它 */
 function PreviewAudioButton({ url, volume }: { url: string; volume: number }) {
-  const playingUrl = useMarketPreview((s) => s.url)
-  const buffering = useMarketPreview((s) => s.buffering)
+  // 仅订阅与自身 url 相关的状态，避免切换试听时重渲染全部卡片
+  const active = useMarketPreview((s) => s.url === url)
+  const buffering = useMarketPreview((s) => s.url === url && s.buffering)
   const play = useMarketPreview((s) => s.play)
-  const active = playingUrl === url
   return (
     <Button variant="outline" size="sm" onClick={() => play(url, volume)}>
       <HugeiconsIcon
@@ -191,6 +192,94 @@ function PreviewAudioButton({ url, volume }: { url: string; volume: number }) {
   )
 }
 
+/** 筛选栏独立组件：输入 keyword / tag 时不重渲染整页角色卡片 */
+function MarketFilterBar({
+  lang,
+  sort,
+  onLangChange,
+  onSortChange,
+  onApplyText,
+}: {
+  lang: string
+  sort: MarketSort
+  onLangChange: (lang: string) => void
+  onSortChange: (sort: MarketSort) => void
+  onApplyText: (keyword: string, tag: string) => void
+}) {
+  const [keywordInput, setKeywordInput] = React.useState("")
+  const [tagInput, setTagInput] = React.useState("")
+
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-2">
+      <form
+        className="contents"
+        onSubmit={(e) => {
+          e.preventDefault()
+          onApplyText(keywordInput.trim(), tagInput.trim())
+        }}
+      >
+        <Input
+          value={keywordInput}
+          onChange={(e) => setKeywordInput(e.target.value)}
+          placeholder="搜索名称 / 简介"
+          className="w-44"
+        />
+        <Input
+          value={tagInput}
+          onChange={(e) => setTagInput(e.target.value)}
+          placeholder="标签"
+          className="w-28"
+        />
+        <Select value={lang} onValueChange={(v) => onLangChange(v ?? "all")}>
+          <SelectTrigger className="w-28" aria-label="语言筛选">
+            <SelectValue>
+              {(value) => (
+                <>
+                  {value && value !== "all" && <LangFlag lang={value} />}
+                  {langLabel(value ?? "all")}
+                </>
+              )}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="start">
+            <SelectItem value="all">全部语言</SelectItem>
+            <SelectItem value="zh">
+              <LangFlag lang="zh" />
+              中文
+            </SelectItem>
+            <SelectItem value="ja">
+              <LangFlag lang="ja" />
+              日语
+            </SelectItem>
+            <SelectItem value="en">
+              <LangFlag lang="en" />
+              英语
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        <Select
+          value={sort}
+          onValueChange={(v) => onSortChange((v as MarketSort | null) ?? "latest")}
+        >
+          <SelectTrigger className="w-28" aria-label="排序">
+            <SelectValue>
+              {(value) => (value === "downloads" ? "下载量" : "最新发布")}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false} align="start">
+            <SelectItem value="latest">最新发布</SelectItem>
+            <SelectItem value="downloads">下载量</SelectItem>
+          </SelectContent>
+        </Select>
+        {/* 搜索按钮放在筛选栏末尾：文本条件点它（或回车）才生效 */}
+        <Button type="submit" variant="outline" size="icon" aria-label="搜索">
+          <HugeiconsIcon icon={Search01Icon} className="size-4" />
+        </Button>
+      </form>
+    </div>
+  )
+}
+
 /**
  * 角色库（市场）页：浏览/筛选/试听/下载其他用户上传的角色。
  * 下载 = 拉包文件（后缀由服务端决定，不参与判定）→ 主进程 buffer 导入（与本地导入同一管道），不记录来源。
@@ -198,9 +287,7 @@ function PreviewAudioButton({ url, volume }: { url: string; volume: number }) {
  */
 export function MarketPage() {
   // ---- 筛选条件（角色全局，不提供 Agent 筛选） ----
-  const [keywordInput, setKeywordInput] = React.useState("")
   const [keyword, setKeyword] = React.useState("")
-  const [tagInput, setTagInput] = React.useState("")
   const [tag, setTag] = React.useState("")
   const [lang, setLang] = React.useState<string>("all")
   const [sort, setSort] = React.useState<MarketSort>("latest")
@@ -221,22 +308,8 @@ export function MarketPage() {
   const [detailLoading, setDetailLoading] = React.useState(false)
   const [downloadingId, setDownloadingId] = React.useState<string | null>(null)
 
-  // ---- 试听音量（跟随全局设置；后台读取失败降级默认 0.8，不阻断试听） ----
-  const [volume, setVolume] = React.useState(0.8)
-  React.useEffect(() => {
-    let cancelled = false
-    backend()
-      .getSettingsView()
-      .then((v) => {
-        if (!cancelled) setVolume(v.guard.volume)
-      })
-      .catch((err) =>
-        console.error("[market] 拉取音量设置失败，试听用默认音量:", err)
-      )
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  // ---- 试听音量（直接读全局 store 缓存的设置视图，不再重复请求） ----
+  const volume = useTomoStore((s) => s.settings?.guard.volume ?? 0.8)
 
   // 离开市场页停掉试听（播放中唯一的页面级停止时机；筛选离屏、进/出详情页均不停）
   React.useEffect(() => () => useMarketPreview.getState().stop(), [])
@@ -310,10 +383,10 @@ export function MarketPage() {
   }
 
   /** 文本条件（关键词/标签）点搜索或回车才生效；下拉条件即改即生效 */
-  const applyTextFilters = () => {
-    setKeyword(keywordInput.trim())
-    setTag(tagInput.trim())
-  }
+  const applyTextFilters = React.useCallback((nextKeyword: string, nextTag: string) => {
+    setKeyword(nextKeyword)
+    setTag(nextTag)
+  }, [])
 
   const loadMore = () => {
     const next = pageNum + 1
@@ -383,73 +456,13 @@ export function MarketPage() {
       </p>
 
       {/* ---- 筛选栏 ---- */}
-      <div className="mb-5 flex flex-wrap items-center gap-2">
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault()
-            applyTextFilters()
-          }}
-        >
-          <Input
-            value={keywordInput}
-            onChange={(e) => setKeywordInput(e.target.value)}
-            placeholder="搜索名称 / 简介"
-            className="w-44"
-          />
-          <Input
-            value={tagInput}
-            onChange={(e) => setTagInput(e.target.value)}
-            placeholder="标签"
-            className="w-28"
-          />
-          <Select value={lang} onValueChange={(v) => setLang(v ?? "all")}>
-            <SelectTrigger className="w-28" aria-label="语言筛选">
-              <SelectValue>
-                {(value) => (
-                  <>
-                    {value && value !== "all" && <LangFlag lang={value} />}
-                    {langLabel(value ?? "all")}
-                  </>
-                )}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} align="start">
-              <SelectItem value="all">全部语言</SelectItem>
-              <SelectItem value="zh">
-                <LangFlag lang="zh" />
-                中文
-              </SelectItem>
-              <SelectItem value="ja">
-                <LangFlag lang="ja" />
-                日语
-              </SelectItem>
-              <SelectItem value="en">
-                <LangFlag lang="en" />
-                英语
-              </SelectItem>
-            </SelectContent>
-          </Select>
-          <Select
-            value={sort}
-            onValueChange={(v) => setSort((v as MarketSort | null) ?? "latest")}
-          >
-            <SelectTrigger className="w-28" aria-label="排序">
-              <SelectValue>
-                {(value) => (value === "downloads" ? "下载量" : "最新发布")}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false} align="start">
-              <SelectItem value="latest">最新发布</SelectItem>
-              <SelectItem value="downloads">下载量</SelectItem>
-            </SelectContent>
-          </Select>
-          {/* 搜索按钮放在筛选栏末尾：文本条件点它（或回车）才生效 */}
-          <Button type="submit" variant="outline" size="icon" aria-label="搜索">
-            <HugeiconsIcon icon={Search01Icon} className="size-4" />
-          </Button>
-        </form>
-      </div>
+      <MarketFilterBar
+        lang={lang}
+        sort={sort}
+        onLangChange={setLang}
+        onSortChange={setSort}
+        onApplyText={applyTextFilters}
+      />
 
       {/* ---- 列表 ---- */}
       {loading ? (

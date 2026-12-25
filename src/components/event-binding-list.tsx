@@ -40,7 +40,13 @@ export function EventBindingList({
   onBindingsChange: (bindings: AudioBinding[]) => void
 }) {
   const [expanded, setExpanded] = React.useState<string[]>([])
-  const durations = useDurations(bindings)
+  // 仅探测当前展开分组的音频时长，避免默认全折叠时串行解码全部绑定
+  const visibleBindings = React.useMemo(() => {
+    if (expanded.length === 0) return []
+    const set = new Set(expanded)
+    return bindings.filter((b) => set.has(b.event))
+  }, [bindings, expanded])
+  const durations = useDurations(visibleBindings)
   const bindingsOf = (event: AbstractEvent) =>
     bindings.filter((b) => b.event === event)
 

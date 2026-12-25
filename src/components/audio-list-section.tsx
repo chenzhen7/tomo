@@ -8,7 +8,6 @@ import { Separator } from "@/components/ui/separator"
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { bindingDuration, formatDuration } from "@/lib/duration"
@@ -96,36 +95,33 @@ function AudioRow({
   return (
     <div className="flex items-center gap-2 py-1.5">
       {editing === null ? (
-        // 局部 Provider 延迟 1.5s 弹出：名称区是编辑入口，tooltip（path）只是次要信息，避免悬停即挡视线
-        <TooltipProvider delay={1500}>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  title="点击编辑台词"
-                  onClick={() => setEditing(binding.label)}
-                  className="min-w-0 flex-1 cursor-default truncate rounded-md px-1 text-left text-sm transition-colors hover:bg-muted"
-                />
-              }
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                title="点击编辑台词"
+                onClick={() => setEditing(binding.label)}
+                className="min-w-0 flex-1 cursor-default truncate rounded-md px-1 text-left text-sm transition-colors hover:bg-muted"
+              />
+            }
+          >
+            {binding.missing && (
+              <span className="mr-1 inline-flex h-1.5 w-1.5 rounded-full bg-destructive align-middle" />
+            )}
+            <span
+              className={binding.missing ? "text-destructive" : undefined}
             >
-              {binding.missing && (
-                <span className="mr-1 inline-flex h-1.5 w-1.5 rounded-full bg-destructive align-middle" />
-              )}
-              <span
-                className={binding.missing ? "text-destructive" : undefined}
-              >
-                {binding.label}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              <span>{binding.path}</span>
-              {binding.missing && (
-                <span className="block text-destructive">文件缺失</span>
-              )}
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+              {binding.label}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <span>{binding.path}</span>
+            {binding.missing && (
+              <span className="block text-destructive">文件缺失</span>
+            )}
+          </TooltipContent>
+        </Tooltip>
       ) : (
         <input
           // 仅编辑期挂载，挂载即聚焦并全选

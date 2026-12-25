@@ -30,6 +30,7 @@ const options = {
   platform: "node",
   format: "cjs",
   target: "node20",
+  minify: !watch,
   external: ["electron", "better-sqlite3", "electron-updater"],
   // 市场地址 / 更新源（与渲染进程同一份，见 scripts/build-env.mjs）
   define: defineValues,

@@ -53,7 +53,7 @@ const CARD_SHEET_WIDTH = 1536
  *
  * 舞台底色与详情页宠物栏一致，使用中性点阵，不跟随角色形象换色。
  */
-export function CharacterCard({
+export const CharacterCard = React.memo(function CharacterCard({
   character,
   active,
   onActivate,
@@ -347,4 +347,4 @@ export function CharacterCard({
       </ContextMenuContent>
     </ContextMenu>
   )
-}
+})

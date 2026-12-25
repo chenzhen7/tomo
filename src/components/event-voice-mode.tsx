@@ -303,16 +303,26 @@ export function AiModeConcept({
 }) {
   const reduced = usePrefersReducedMotion()
   const [active, setActive] = React.useState(0)
+  const [pageHidden, setPageHidden] = React.useState(
+    () => typeof document !== "undefined" && document.hidden,
+  )
   const step = reduced ? CONCEPT_STEPS.length - 1 : active
 
   React.useEffect(() => {
-    if (reduced) return
+    const onVisibilityChange = () => setPageHidden(document.hidden)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+  }, [])
+
+  React.useEffect(() => {
+    if (reduced || pageHidden) return
     const timer = window.setInterval(
       () => setActive((current) => (current + 1) % CONCEPT_STEPS.length),
       1600,
     )
     return () => window.clearInterval(timer)
-  }, [reduced])
+  }, [reduced, pageHidden])
 
   // 四个等宽步骤的图标中心在 12.5% / 37.5% / 62.5% / 87.5%，连线只画中间 75%
   const progress = (step / (CONCEPT_STEPS.length - 1)) * 75
