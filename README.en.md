@@ -10,6 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4" alt="Platform: Windows 10/11 x64">
   <img src="https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%20%2F%20Intel%29-555555" alt="Platform: macOS (Apple Silicon / Intel)">
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-ffb003" alt="Community: LINUX DO"></a>
 </p>
 
 <p align="center">
@@ -152,6 +153,10 @@ The in-app character library talks to an official read-only HTTP API. A build ma
 Pull requests are **not** accepted and are closed automatically. Bug reports, questions, and feature discussions are welcome in the issue tracker.
 
 Security issues: please use GitHub's private vulnerability reporting — see [SECURITY.md](SECURITY.md).
+
+## Acknowledgements
+
+This project recognizes and thanks the [LINUX DO](https://linux.do) community for its support and discussion.
 
 ## License
 

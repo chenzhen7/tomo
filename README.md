@@ -10,6 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4" alt="Platform: Windows 10/11 x64">
   <img src="https://img.shields.io/badge/platform-macOS%20%28Apple%20Silicon%20%2F%20Intel%29-555555" alt="支持平台：macOS（Apple Silicon / Intel）">
+  <a href="https://linux.do"><img src="https://img.shields.io/badge/Community-LINUX%20DO-ffb003" alt="社区：LINUX DO"></a>
 </p>
 
 <p align="center">
@@ -148,6 +149,10 @@ npm run dist -- --config.publish.provider=generic --config.publish.url=https://e
 **不接受 Pull Request**，PR 会被自动关闭。欢迎在 Issues 里报告 Bug、提问和讨论功能。
 
 安全问题请走 GitHub 私密漏洞报告，见 [SECURITY.md](SECURITY.md)。
+
+## 致谢
+
+本项目认可并感谢 [LINUX DO](https://linux.do) 社区的支持与交流。
 
 ## 许可证
 
