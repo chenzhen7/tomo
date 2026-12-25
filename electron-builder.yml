@@ -62,6 +62,8 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   perMachine: false
+  # 覆盖模板的应用进程检测，修复升级时旧卸载器因残留进程报退出码 2（build/installer.nsh）
+  include: build/installer.nsh
   createDesktopShortcut: true
   shortcutName: tomo
   installerIcon: build/icon.ico
