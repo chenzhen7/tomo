@@ -416,12 +416,9 @@ export class CallService {
     call.requestId = null
 
     try {
-      const run = this.chat.send(call.sessionId, text, { call: true })
+      const run = this.chat.sendCall(call.sessionId, text)
       call.requestId = run.requestId
-      const assistant = [...run.messages]
-        .reverse()
-        .find((message) => message.role === "assistant")
-      call.assistantMessageId = assistant?.id ?? null
+      call.assistantMessageId = run.assistantMessageId
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       this.emit({

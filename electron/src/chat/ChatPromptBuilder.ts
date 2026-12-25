@@ -18,6 +18,7 @@ import { buildChatTimeContext } from "../../../src/shared/nudge"
 import type { MemoryService } from "./MemoryService"
 import {
   calibrationKey,
+  rawTextTokens,
   type TokenEstimator,
 } from "./TokenEstimator"
 import {
@@ -47,7 +48,6 @@ export interface ChatPromptBuilderDeps {
 
 export class ChatPromptBuilder {
   private readonly messages: MessageRepository
-  private readonly characters: CharacterRepository
   private readonly settings: SettingsRepository
   private readonly stickers: ChatStickerSource
   private readonly memories: MemoryService
@@ -56,10 +56,10 @@ export class ChatPromptBuilder {
   private readonly workContext: () => string | null
   private readonly now: () => Date
   private readonly assembler: PromptAssembler
+  private cachedToolDefs: { ref: unknown; rawTokens: number } | null = null
 
   constructor(deps: ChatPromptBuilderDeps) {
     this.messages = deps.messages
-    this.characters = deps.characters
     this.settings = deps.settings
     this.stickers = deps.stickers
     this.memories = deps.memories
@@ -145,15 +145,16 @@ export class ChatPromptBuilder {
     })
   }
 
-  /** 书签之后的消息（书签自身包含在内）与书签本身 */
+  /** 书签之后的消息（书签自身包含在内）与书签本身；不加载锚点之前的旧消息 */
   private rowsOf(sessionId: number): {
     rows: MessageRow[]
     anchor: MessageRow | null
   } {
-    const allRows = this.messages.list(sessionId)
-    const anchor = allRows.find((row) => row.data.summary !== undefined) ?? null
-    const start = anchor ? allRows.findIndex((row) => row.id === anchor.id) : 0
-    return { rows: allRows.slice(start), anchor }
+    const anchor = this.messages.summaryAnchor(sessionId)
+    const rows = anchor
+      ? this.messages.listFrom(sessionId, anchor.seq)
+      : this.messages.list(sessionId)
+    return { rows, anchor }
   }
 
   /** 两种组装共用的槽位数据；摘要从书签消息上取 */
@@ -164,13 +165,10 @@ export class ChatPromptBuilder {
   ): Omit<PromptAssemblyInput, "history" | "proactiveInstruction"> {
     const memoryToolsEnabled = !this.memories.toolsPaused()
     const toolOverheadTokens = memoryToolsEnabled
-      ? this.estimator.estimateText(
-          JSON.stringify(this.memories.toolDefinitions()),
-          calibrationKey(model.providerId, model.model),
-        )
+      ? this.toolOverheadFor(calibrationKey(model.providerId, model.model))
       : 0
     return {
-      persona: this.characters.getPersona(character.id),
+      persona: character.persona?.trim() || null,
       model,
       summary: anchor?.data.summary ?? null,
       relationshipStage: this.affinity.stage(character.id),
@@ -186,6 +184,19 @@ export class ChatPromptBuilder {
         : null,
       toolOverheadTokens,
     }
+  }
+
+  private toolOverheadFor(modelKey: string): number {
+    const defs = this.memories.toolDefinitions()
+    if (!this.cachedToolDefs || this.cachedToolDefs.ref !== defs) {
+      this.cachedToolDefs = {
+        ref: defs,
+        rawTokens: rawTextTokens(JSON.stringify(defs)),
+      }
+    }
+    const base = this.cachedToolDefs.rawTokens
+    if (base === 0) return 0
+    return Math.max(1, Math.ceil(base * this.estimator.factorOf(modelKey)))
   }
 }
 

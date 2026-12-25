@@ -26,7 +26,6 @@ import {
   type ChatRunResult,
   type ChatSearchResponse,
   type ChatStreamPush,
-  type MessageStatus,
   type MessageView,
   type PromptSlotSnapshot,
   type SessionView,
@@ -589,6 +588,24 @@ export class ChatService {
     text: string,
     options: { call?: boolean } = {},
   ): ChatRunResult {
+    const run = this.startSend(sessionId, text, options)
+    return this.runResult(run)
+  }
+
+  /** 通话轻量发送：只返回 requestId 与助手消息 id，不拉取整段历史构建视图 */
+  sendCall(
+    sessionId: number,
+    text: string,
+  ): { requestId: string; assistantMessageId: number } {
+    const run = this.startSend(sessionId, text, { call: true })
+    return { requestId: run.requestId, assistantMessageId: run.messageId }
+  }
+
+  private startSend(
+    sessionId: number,
+    text: string,
+    options: { call?: boolean } = {},
+  ): ChatRun {
     const session = this.requireSession(sessionId)
     const content = text.trim()
     if (!content) throw new Error("消息不能为空")
@@ -644,7 +661,7 @@ export class ChatService {
     })
     this.runs.appendPlaceholder(run)
     this.runs.launch(run)
-    return this.runResult(run)
+    return run
   }
 
   /**
@@ -854,44 +871,25 @@ export class ChatService {
    * 落库是节流的，窗口关闭/切换会话后重新拉取时若只读库，会倒退到最后一次落库的位置，
    * 而后续 delta 是增量的，补不回来。终态仍以 DB 为准。
    */
-  private messagesOf(sessionId: number): MessageView[] {
+  private messagesOf(sessionId: number, rows?: MessageRow[]): MessageView[] {
     const characterId = this.requireSession(sessionId).characterId
     const override = this.runs.streamingOverride(sessionId)
-    return this.messages.list(sessionId).map((row) => {
-      if (!override || row.id !== override.messageId) {
-        return this.views.message(row, characterId)
-      }
-      return this.views.message(
-        {
-          ...row,
-          status: "streaming" as MessageStatus,
-          data: {
-            ...row.data,
-            content: override.content,
-            ...(override.segments.length > 0
-              ? { segments: override.segments }
-              : {}),
-            ...(override.reasoning ? { reasoning: override.reasoning } : {}),
-          },
-        },
-        characterId,
-        override.voicePending,
-      )
-    })
+    return this.views.messages(
+      rows ?? this.messages.list(sessionId),
+      characterId,
+      override ?? undefined,
+    )
   }
 
   private runResult(run: ChatRun, messageId?: number): ChatRunResult {
     if (messageId !== undefined) run.messageId = messageId
     const session = this.requireSession(run.sessionId)
+    const rows = this.messages.list(run.sessionId)
     return {
       requestId: run.requestId,
-      session: this.views.session(session, this.previewOf(run.sessionId)),
-      messages: this.messagesOf(run.sessionId),
+      session: this.views.session(session, this.views.preview(rows)),
+      messages: this.messagesOf(run.sessionId, rows),
     }
-  }
-
-  private previewOf(sessionId: number): string {
-    return this.views.preview(this.messages.list(sessionId))
   }
 
   /** 会话里最后一条用户消息的正文（记忆写入的来源摘录取自这里） */

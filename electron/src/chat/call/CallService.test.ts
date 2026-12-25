@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import type { ChatRunResult, ChatStreamPush } from "../../../../src/shared/chat"
+import type { ChatStreamPush } from "../../../../src/shared/chat"
 import type { CallEvent } from "../../../../src/shared/call"
 import { openDatabase } from "../../database/db"
 import { CharacterRepository } from "../../database/repository/CharacterRepository"
@@ -16,10 +16,13 @@ import type { TtsSettingsService } from "../tts/TtsSettingsService"
 import { CallService } from "./CallService"
 
 interface FakeChat {
-  sent: { sessionId: number; text: string; params: unknown }[]
+  sent: { sessionId: number; text: string }[]
   cancelled: string[]
   assistantId: number
-  send: (sessionId: number, text: string, params: unknown) => ChatRunResult
+  sendCall: (
+    sessionId: number,
+    text: string,
+  ) => { requestId: string; assistantMessageId: number }
   cancel: (requestId: string) => void
   isGenerating: (sessionId: number) => boolean
 }
@@ -42,13 +45,12 @@ function setup() {
     sent: [],
     cancelled: [],
     assistantId: 0,
-    send(sentSession, text, params) {
-      chat.sent.push({ sessionId: sentSession, text, params })
+    sendCall(sentSession, text) {
+      chat.sent.push({ sessionId: sentSession, text })
       return {
         requestId: "req-1",
-        session: { id: sentSession },
-        messages: [{ id: chat.assistantId, role: "assistant" }],
-      } as unknown as ChatRunResult
+        assistantMessageId: chat.assistantId,
+      }
     },
     cancel(requestId) {
       chat.cancelled.push(requestId)
@@ -193,7 +195,6 @@ describe("CallService", () => {
       {
         sessionId: ctx.sessionId,
         text: "你好",
-        params: { call: true },
       },
     ])
     expect(ctx.emitted).toContainEqual({ type: "userFinal", text: "你好" })

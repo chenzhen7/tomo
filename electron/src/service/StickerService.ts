@@ -65,6 +65,13 @@ export class StickerService {
     return this.repository.listCharacter(characterId).map((row) => row.id)
   }
 
+  /** 批量获取角色贴纸映射（单次 SQL，供消息列表视图复用） */
+  characterStickerMap(characterId: number): Map<string, StickerRow> {
+    return new Map(
+      this.repository.listCharacter(characterId).map((row) => [row.id, row]),
+    )
+  }
+
   characterSticker(characterId: number, id: string): StickerRow | null {
     return this.repository.getCharacter(characterId, id)
   }

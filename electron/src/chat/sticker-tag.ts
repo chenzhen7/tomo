@@ -8,12 +8,12 @@
  * ID 允许中文，所以不能用只匹配 ASCII 的正则。
  */
 
-const TAG_SOURCE = "\\[sticker:([^\\]]*)\\]"
+const TAG_REGEX = /\[sticker:([^\]]*)\]/g
 const PREFIX = "[sticker:"
 
 /** 去掉所有完整标记后的正文（不 trim） */
 export function stripStickerTags(text: string): string {
-  return text.replace(new RegExp(TAG_SOURCE, "g"), "")
+  return text.replace(TAG_REGEX, "")
 }
 
 /**
@@ -32,4 +32,48 @@ function hiddenTailStart(raw: string): number {
   const tail = raw.slice(index)
   if (tail.includes("]")) return -1
   return tail.startsWith(PREFIX) || PREFIX.startsWith(tail) ? index : -1
+}
+
+/**
+ * 增量贴纸标记过滤器：单气泡流式期间只扫描新到达的尾巴，
+ * 避免每 token 从下标 0 重扫整段累积文本（O(L) 总量）。
+ */
+export class StickerTagFilter {
+  private buffer = ""
+
+  push(chunk: string): string {
+    if (!chunk) return ""
+    const raw = this.buffer + chunk
+    this.buffer = ""
+    let out = ""
+    let cursor = 0
+
+    while (cursor < raw.length) {
+      const open = raw.indexOf("[", cursor)
+      if (open < 0) {
+        out += raw.slice(cursor)
+        break
+      }
+      if (open > cursor) out += raw.slice(cursor, open)
+      const close = raw.indexOf("]", open + 1)
+      if (close < 0) {
+        const tail = raw.slice(open)
+        if (tail.startsWith(PREFIX) || PREFIX.startsWith(tail)) {
+          this.buffer = tail
+          break
+        }
+        out += raw[open]
+        cursor = open + 1
+        continue
+      }
+      if (raw.startsWith(PREFIX, open)) {
+        cursor = close + 1
+        continue
+      }
+      out += raw[open]
+      cursor = open + 1
+    }
+
+    return out
+  }
 }
